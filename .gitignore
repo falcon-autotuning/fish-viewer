@@ -2,6 +2,9 @@
 __pycache__/
 *.py[cod]
 
+#javascript node files
+node_modules/*
+
 # .pyenv file
 .python-version
 
