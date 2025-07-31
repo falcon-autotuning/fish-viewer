@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain, dialog } from "electron";
-import path from "path";
+const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const path = require("path");
+const __dirname = path.resolve(); // Add this line to define __dirname
 
 function createWindow() {
   const win = new BrowserWindow({
