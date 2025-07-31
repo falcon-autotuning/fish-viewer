@@ -6,9 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-
-# from falcon_core.communications.messages.measurement_request import MeasurementRequest
-# from falcon_core.communications.messages.measurement_response import MeasurementResponse
 import h5py
 from falcon_core.communications.hdf5.data import HDF5Data
 from falcon_core.communications.voltage_states import (
@@ -16,23 +13,18 @@ from falcon_core.communications.voltage_states import (
 )
 from flask import Flask, jsonify, render_template
 
-# logging.getLogger("h5py").setLevel(logging.ERROR)
-# Set HDF5_DIR to the 'output' directory in the current working directory
-HDF5_DIR = Path(os.path.join(os.getcwd()))
+HDF5_DIR = Path(os.path.join(Path.cwd()))
 file_data_cache: dict[str, Any] = {}
 
-with importlib.resources.path(
-    "qarray_instrument_server", "data_viewer", "templates"
-) as templates_path:
+with importlib.resources.path("templates") as templates_path:
     app = Flask(__name__, template_folder=templates_path)
 
 
 def find_hdf5_files(directory: Path) -> list[Path]:
     """Find all HDF5 files in directory and subdirectories."""
     try:
-        out = [Path(p) for p in glob.glob(f"{directory!s}/**/*.hdf5", recursive=True)]
+        return [Path(p) for p in glob.glob(f"{directory!s}/**/*.hdf5", recursive=True)]
         # app.logger.debug(f"here are the paths: {out}")
-        return out
     except Exception as e:
         app.logger.error(f"Error finding HDF5 files: {e}")
         return []
@@ -140,7 +132,7 @@ def get_file_data(filename: str):
 
         with h5py.File(file_path, "r") as f:
             data = {}
-            for key in f.keys():
+            for key in f:
                 if isinstance(f[key], h5py.Dataset):
                     # Load small datasets fully, just metadata for large ones
                     if f[key].size < 1000:  # Adjust threshold as needed
@@ -186,6 +178,7 @@ def main():
     # logging.getLogger("flask").setLevel(logging.ERROR)
     # app.run(debug=True, host="0.0.0.0")
     app.run(debug=True, host="0.0.0.0", port=5002)
+    return None
 
 
 if __name__ == "__main__":
