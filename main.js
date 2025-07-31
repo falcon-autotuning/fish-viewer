@@ -18,7 +18,7 @@ function createWindow() {
   });
   win.loadFile("src/fish_viewer/templates/index.html");
   let backend;
-  backend = join(process.cwd(), "../app");
+  backend = join(process.env.FISH_VIEWER_INSTALLATION_DIRECTORY);
   const flaskProcess = execFile(
     backend,
     { windowsHide: true },

@@ -1,8 +1,9 @@
 import glob
+import os
 import secrets
 from pathlib import Path
 from typing import Any
-import os
+
 import h5py
 from falcon_core.communications.hdf5.data import HDF5Data
 from falcon_core.communications.voltage_states import (
@@ -13,9 +14,11 @@ from flask_session import Session
 
 file_data_cache: dict[str, Any] = {}
 
+app_root = os.getenv("FISH_VIEWER_INSTALLATION_DIRECTORY")
+assert app_root, "FISH_VIEWER_INSTALLATION_DIRECTORY environment variable is not set"
 app = Flask(
     __name__,
-    template_folder=Path().cwd().parent.parent / "src" / "fish_viewer" / "templates",
+    template_folder=Path(app_root).parent / "src" / "fish_viewer" / "templates",
     static_url_path="",
 )
 app.secret_key = secrets.token_hex(16)  # Generates a random 32-character hex string
