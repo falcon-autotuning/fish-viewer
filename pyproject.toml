@@ -36,7 +36,7 @@ file = "README.rst"
 content-type = "text/x-rst"
 
 [project.scripts]
-dbview = "fish_viewer.app:main"
+fish = "fish_viewer.app:main"
 
 
 [tool.setuptools_scm]
