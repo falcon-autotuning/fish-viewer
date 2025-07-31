@@ -1,8 +1,5 @@
 import glob
 import importlib.resources
-
-# Make HDF5_DIR configurable via environment variable
-import os
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +8,8 @@ from falcon_core.communications.hdf5.data import HDF5Data
 from falcon_core.communications.voltage_states import (
     DeviceVoltageStates,
 )
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request, session
 
-HDF5_DIR = Path(os.path.join(Path.cwd()))
 file_data_cache: dict[str, Any] = {}
 
 with importlib.resources.path("fish_viewer", "templates") as templates_path:
@@ -30,12 +26,26 @@ def find_hdf5_files(directory: Path) -> list[Path]:
         return []
 
 
+@app.route("/api/set_database_directory", methods=["POST"])
+def set_database_directory():
+    data = request.get_json()
+    database_directory = data.get("database_directory")
+
+    # Store the directory in the session
+    session["database_directory"] = database_directory
+    return jsonify({"message": "Database directory set successfully"}), 200
+
+
 @app.route("/api/files")
 def list_files():
     """Return list of available HDF5 files with metadata, sorted by timestamp."""
     global file_data_cache
+
+    database_directory = session.get("database_directory")
+    if not database_directory:
+        return jsonify({"error": "Database directory not set"}), 400
     try:
-        current_paths = {str(p) for p in find_hdf5_files(HDF5_DIR)}
+        current_paths = {str(p) for p in find_hdf5_files(Path(database_directory))}
         cached_paths = set(file_data_cache.keys())
 
         new_paths = current_paths - cached_paths
@@ -123,10 +133,16 @@ def list_files():
 
 
 @app.route("/api/data/<path:filename>")
-def get_file_data(filename: str):
+def get_file_data(
+    filename: str,
+):
     """Return data from a specific HDF5 file."""
+    database_directory = session.get("database_directory")
+    if not database_directory:
+        return jsonify({"error": "Database directory not set"}), 400
+
     try:
-        file_path = HDF5_DIR / filename
+        file_path = Path(database_directory) / filename
         if not file_path.exists():
             return jsonify({"error": "File not found"}), 404
 
@@ -172,13 +188,7 @@ def index():
 
 def main():
     """Entry point to run the Flask web server."""
-    with app.app_context():  # Create an application context
-        if not HDF5_DIR.exists():
-            return jsonify({"error": "Output directory not found"}), 404
-    # logging.getLogger("flask").setLevel(logging.ERROR)
-    # app.run(debug=True, host="0.0.0.0")
     app.run(debug=True, host="0.0.0.0", port=5002)
-    return None
 
 
 if __name__ == "__main__":
