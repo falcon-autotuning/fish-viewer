@@ -1,5 +1,6 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
-const path = require("path");
+import { app, BrowserWindow, ipcMain, dialog } from "electron";
+import path from "path";
+import { execFile } from "child_process";
 const __dirname = path.resolve(); // Add this line to define __dirname
 
 function createWindow() {
@@ -16,8 +17,7 @@ function createWindow() {
   win.loadFile("src/fish_viewer/templates/index.html");
   let backend;
   backend = path.join(process.cwd(), "dist/app");
-  var execfile = require("child_process").execFile;
-  execfile(backend, { windowsHide: true }, (err, stdout, stderr) => {
+  execFile(backend, { windowsHide: true }, (err, stdout, stderr) => {
     if (err) {
       console.error("Error executing file:", err);
       return;
@@ -42,10 +42,9 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
   }
-  const { exec } = require("child_process");
-  exec("taskkill /f /t /im app", (err, stdout, stderr) => {
+  execFile("taskkill /f /t /im app", (err, stdout, stderr) => {
     if (err) {
-      console.log(err);
+      console.error("Error killing app:", err);
       return;
     }
     console.log(`stdout: ${stdout}`);
