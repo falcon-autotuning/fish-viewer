@@ -1,0 +1,603 @@
+<!doctype html>
+<html>
+
+<head>
+  <title>HDF5 Data Viewer</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+  <style>
+    body {
+      background-color: #f0f2f5;
+    }
+
+    #sidebar {
+      width: 350px;
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 100vh;
+      z-index: 999;
+      background: #fff;
+      padding: 20px;
+      box-shadow: 2px 0 5px rgba(0, 0, 0, 0.1);
+      transition: all 0.3s;
+      overflow-y: auto;
+    }
+
+    #sidebar.collapsed {
+      margin-left: -350px;
+    }
+
+    #content {
+      width: calc(100% - 350px);
+      padding: 20px;
+      min-height: 100vh;
+      transition: all 0.3s;
+      position: absolute;
+      top: 0;
+      left: 350px;
+    }
+
+    #content.collapsed {
+      width: 100%;
+      left: 0;
+    }
+
+    #status-indicator {
+      width: 100%;
+      text-align: center;
+      font-weight: bold;
+      transition: background-color 0.5s;
+    }
+
+    .sidebar-header {
+      margin-bottom: 20px;
+    }
+
+    .file-list-item {
+      cursor: pointer;
+    }
+
+    #details-sidebar {
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    }
+
+    .voltage-states-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 10px;
+      font-size: 0.9em;
+    }
+
+    .voltage-state-item {
+      background: #f8f9fa;
+      padding: 5px 10px;
+      border-radius: 5px;
+      border: 1px solid #e9ecef;
+    }
+
+    .gate-name {
+      font-weight: bold;
+    }
+
+    .gate-voltage {
+      color: #007bff;
+    }
+
+    .sweep-parameter {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+      background: #f8f9fa;
+      padding: 5px 10px;
+      border-radius: 5px;
+      border: 1px solid #e9ecef;
+    }
+
+    .sweep-parameter .sweep-values {
+      font-family: monospace;
+      color: #007bff;
+    }
+
+    pre {
+      background: #e9ecef;
+      padding: 15px;
+      border-radius: 5px;
+      max-height: 250px;
+      overflow-y: auto;
+      border: 1px solid #dee2e6;
+    }
+
+    .file-list-item.active {
+      background-color: #0d6efd;
+      color: white;
+    }
+
+    .file-list-item.active .text-muted {
+      color: #e9ecef !important;
+    }
+  </style>
+  <script src="https://cdn.plot.ly/plotly-2.20.0.min.js"></script>
+</head>
+
+<body>
+  <div id="sidebar">
+    <div class="sidebar-header">
+      <h4>Measurements</h4>
+      <div class="input-group my-3" style="display: flex; align-items: center;">
+        <input type="text" id="search" class="form-control" placeholder="Search files..." />
+        <div id="status-indicator"
+          style="width: 8px; height: 8px; border-radius: 50%; background-color: red; margin-left: 8px; transition: background-color 0.5s;">
+        </div>
+      </div>
+      <div class="btn-group w-100" role="group">
+        <button id="sort-time" class="btn btn-outline-primary active">
+          <i class="bi bi-clock"></i> Sort by Time
+        </button>
+        <button id="sort-name" class="btn btn-outline-primary">
+          <i class="bi bi-sort-alpha-down"></i> Sort by Name
+        </button>
+      </div>
+    </div>
+    <div id="file-list" class="list-group"></div>
+  </div>
+
+  <div id="content">
+    <button class="btn btn-primary mb-3" id="sidebar-toggle">
+      <i class="bi bi-layout-sidebar-inset-reverse"></i> Toggle Files
+    </button>
+    <div id="data-viewer-container">
+      <div class="row">
+        <div class="col-lg-8" id="plot-container">
+          <div class="card">
+            <div class="card-body">
+              <h2 id="measurement-title">Data Viewer</h2>
+              <div id="plot-area">
+                <p>Select a file to view its contents</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-4" id="details-container" style="display: none;">
+          <div id="details-sidebar">
+            <h5>Measurement Details</h5>
+            <div class="accordion" id="details-accordion">
+              <div class="accordion-item">
+                <h2 class="accordion-header" id="headingSweep">
+                  <button class="accordion-button" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#collapseSweep" aria-expanded="true" aria-controls="collapseSweep">
+                    Sweep Parameters
+                  </button>
+                </h2>
+                <div id="collapseSweep" class="accordion-collapse collapse show" aria-labelledby="headingSweep">
+                  <div class="accordion-body" id="sweep-parameters-view">
+                  </div>
+                </div>
+              </div>
+              <div class="accordion-item">
+                <h2 class="accordion-header" id="headingVoltages">
+                  <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#collapseVoltages" aria-expanded="false" aria-controls="collapseVoltages">
+                    Device Voltage States
+                  </button>
+                </h2>
+                <div id="collapseVoltages" class="accordion-collapse collapse" aria-labelledby="headingVoltages">
+                  <div class="accordion-body voltage-states-grid" id="voltage-states-view">
+                  </div>
+                </div>
+              </div>
+              <div class="accordion-item">
+                <h2 class="accordion-header" id="headingMetadata">
+                  <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#collapseMetadata" aria-expanded="false" aria-controls="collapseMetadata">
+                    Metadata &amp; Raw Data
+                  </button>
+                </h2>
+                <div id="collapseMetadata" class="accordion-collapse collapse" aria-labelledby="headingMetadata">
+                  <div class="accordion-body">
+                    <h6>Metadata</h6>
+                    <pre id="metadata-view"></pre>
+                    <h6>Original Data</h6>
+                    <pre id="rawdata-view"></pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    let allSessions = [];
+    let currentSort = "timestamp";
+    let sessionCollapseState = {};
+    let selectedFileIdentifier = null;
+    let displayedFiles = [];
+
+    function renderFileList() {
+      const fileList = document.getElementById("file-list");
+      fileList.innerHTML = "";
+      displayedFiles = [];
+ 
+      const searchTerm = document.getElementById("search").value.toLowerCase();
+
+      allSessions.forEach((session, index) => {
+        let filesInSession = session.files;
+
+        const sortedFiles = [...filesInSession].sort((a, b) => (currentSort === "timestamp") ? b.timestamp - a.timestamp : a.measurement_title.localeCompare(b.measurement_title));
+
+        const filteredFiles = sortedFiles.filter(file =>
+          file.measurement_title.toLowerCase().includes(searchTerm)
+        );
+
+        if (filteredFiles.length === 0) {
+          return; // Don't render session if no files match search
+        }
+
+        const collapseId = `session-collapse-${index}`;
+
+        const sessionHeader = document.createElement("a");
+        sessionHeader.className = "list-group-item list-group-item-secondary";
+        sessionHeader.style.fontWeight = "bold";
+        sessionHeader.style.marginTop = "10px";
+        sessionHeader.textContent = session.session_name;
+        sessionHeader.href = `#${collapseId}`;
+        sessionHeader.setAttribute("data-bs-toggle", "collapse");
+        sessionHeader.setAttribute("role", "button");
+
+        const filesContainer = document.createElement("div");
+        filesContainer.id = collapseId;
+        filesContainer.className = "collapse";
+
+        filesContainer.addEventListener('show.bs.collapse', function () {
+          sessionCollapseState[session.session_id] = true;
+        });
+        filesContainer.addEventListener('hide.bs.collapse', function () {
+          sessionCollapseState[session.session_id] = false;
+        });
+
+        if (sessionCollapseState[session.session_id] === undefined) {
+          sessionCollapseState[session.session_id] = (index === 0);
+        }
+
+        if (sessionCollapseState[session.session_id]) {
+          filesContainer.classList.add("show");
+          sessionHeader.setAttribute("aria-expanded", "true");
+        } else {
+          sessionHeader.classList.add("collapsed");
+          sessionHeader.setAttribute("aria-expanded", "false");
+        }
+
+        fileList.appendChild(sessionHeader);
+
+        const innerListGroup = document.createElement("div");
+        innerListGroup.className = "list-group list-group-flush";
+
+        filteredFiles.forEach((file) => {
+          displayedFiles.push(file);
+          const btn = document.createElement("a");
+          btn.href = "#";
+          btn.className = "list-group-item list-group-item-action file-list-item";
+          btn.dataset.filename = file.file_name;
+          if (file.file_name === selectedFileIdentifier) {
+            btn.classList.add("active");
+          }
+          btn.innerHTML = `
+          <strong>${file.measurement_title}</strong>
+          <br>
+          <small class="text-muted">${new Date(file.timestamp / 1000).toLocaleString()}</small>
+        `;
+          btn.onclick = (e) => { e.preventDefault(); selectFileByData(file);
+          };
+          innerListGroup.appendChild(btn);
+        });
+
+        filesContainer.appendChild(innerListGroup);
+        fileList.appendChild(filesContainer);
+      });
+    }
+    async function loadFiles() {
+      const statusIndicator = document.getElementById("status-indicator");
+      statusIndicator.style.backgroundColor = "red"; // Set status to red while loading
+
+      try {
+        const resp = await fetch("/api/files");
+        const newSessions = await resp.json();
+
+        if (JSON.stringify(allSessions) === JSON.stringify(newSessions)) {
+          statusIndicator.style.backgroundColor = "green";
+          setTimeout(() => {
+            statusIndicator.style.backgroundColor = "red";
+          }, 200); // Quick blink
+          return;
+        }
+
+        allSessions = newSessions;
+        renderFileList();
+
+        const activeElement = document.querySelector('.file-list-item.active');
+        if (activeElement) {
+          activeElement.scrollIntoView({ block: 'nearest' });
+        }
+
+        // Change status to green briefly after loading
+        statusIndicator.style.backgroundColor = "green";
+        setTimeout(() => {
+          statusIndicator.style.backgroundColor = "red"; // Change back to red after loading
+        }, 1000); // Keep green for 1 second
+      } catch (err) {
+        console.error("Error loading files:", err);
+        statusIndicator.style.backgroundColor = "red"; // Keep red if there's an error
+      }
+    }
+
+    function selectFileByData(file) {
+      if (!file) return;
+
+      const previousSelectedElement = document.querySelector('.file-list-item.active');
+      const currentFile = selectedFileIdentifier ? displayedFiles.find(f => f.file_name === selectedFileIdentifier) : null;
+
+      // Handle session changes if moving between sessions
+      if (previousSelectedElement && currentFile && file.session_id !== currentFile.session_id) {
+          const oldSessionContainer = previousSelectedElement.closest('.collapse');
+          if (oldSessionContainer) {
+              bootstrap.Collapse.getInstance(oldSessionContainer)?.hide();
+          }
+      }
+
+      if (previousSelectedElement) {
+        previousSelectedElement.classList.remove('active');
+      }
+      
+      selectedFileIdentifier = file.file_name;
+      const newSelected = document.querySelector(`[data-filename="${CSS.escape(selectedFileIdentifier)}"]`);
+
+      if (newSelected) {
+        newSelected.classList.add('active');
+        newSelected.scrollIntoView({ block: 'nearest' });
+        
+        // Expand new session if it's collapsed
+        const newSessionContainer = newSelected.closest('.collapse');
+        if (newSessionContainer && !newSessionContainer.classList.contains('show')) {
+            const bsCollapse = bootstrap.Collapse.getInstance(newSessionContainer) || new bootstrap.Collapse(newSessionContainer);
+            bsCollapse.show();
+        }
+      }
+
+      loadFileData(file.data, file.voltage_states);
+    }
+    document.getElementById("search").addEventListener("input", renderFileList);
+
+    document.getElementById("sort-time").addEventListener("click", () => {
+      currentSort = "timestamp";
+      document.getElementById("sort-time").classList.add("active");
+      document.getElementById("sort-name").classList.remove("active");
+      renderFileList();
+    });
+
+    document.getElementById("sort-name").addEventListener("click", () => {
+      currentSort = "measurement_title";
+      document.getElementById("sort-name").classList.add("active");
+      document.getElementById("sort-time").classList.remove("active");
+      renderFileList();
+    });
+
+    document.getElementById("sidebar-toggle").addEventListener("click", () => {
+      document.getElementById("sidebar").classList.toggle("collapsed");
+      document.getElementById("content").classList.toggle("collapsed");
+    });
+
+    async function loadFileData(fileData, voltageStates) {
+      document.getElementById("details-container").style.display = 'block';
+
+      document.getElementById("measurement-title").textContent = fileData.measurement_title || "Measurement";
+
+      // Metadata and Raw Data
+      document.getElementById("metadata-view").textContent = JSON.stringify(fileData.metadata, null, 2);
+      document.getElementById("rawdata-view").textContent = JSON.stringify(fileData, null, 2);
+
+      // Voltage states
+      const voltageStatesView = document.getElementById("voltage-states-view");
+      voltageStatesView.innerHTML = '';
+      if (voltageStates && Object.keys(voltageStates).length > 0) {
+        for (const gate in voltageStates) {
+          const stateDiv = document.createElement('div');
+          stateDiv.className = 'voltage-state-item';
+          stateDiv.innerHTML = `
+            <span class="gate-name">${gate}:</span>
+            <span class="gate-voltage">${voltageStates[gate].voltage.toFixed(4)} ${voltageStates[gate].unit || "V"}</span>
+          `;
+          voltageStatesView.appendChild(stateDiv);
+        }
+      } else {
+        voltageStatesView.innerHTML = '<p class="text-muted">No voltage states available.</p>';
+      }
+
+
+      const plotArea = document.getElementById("plot-area");
+      plotArea.innerHTML = ''; // Clear previous plot
+
+      const dimensions = fileData.dimensions;
+      const domains = fileData.domains;
+      const ranges = fileData.ranges;
+
+      // Sweep Parameters
+      const sweepParamsView = document.getElementById("sweep-parameters-view");
+      sweepParamsView.innerHTML = '';
+      if (domains) {
+        Object.keys(domains).forEach(dimKey => {
+          const domain = domains[dimKey];
+          const labelName = Object.keys(domain.labels)[0];
+          const labelData = domain.labels[labelName];
+
+          const sweepDiv = document.createElement('div');
+          start = labelData.start.toFixed(4);
+          stop = labelData.stop.toFixed(4);
+          if (voltageStates && Object.keys(voltageStates).length > 0) {
+            if (start == voltageStates[labelName].voltage.toFixed(4)) {
+              temp = start;
+              start = stop;
+              stop = temp;
+            }
+          }
+          sweepDiv.className = 'sweep-parameter';
+          sweepDiv.innerHTML = `
+            <span class="gate-name">${labelName}</span>
+            <span class="sweep-values">${start} ${labelData.unit || 'V'} &rarr; ${stop} ${labelData.unit || 'V'}</span>
+          `;
+          sweepParamsView.appendChild(sweepDiv);
+        });
+      }
+
+
+      if (!dimensions || !domains || !ranges) {
+        plotArea.innerHTML = `<p>Invalid file data structure</p>`;
+        return;
+      }
+
+      // Check if the data is 1D or 2D
+      const is1D = !domains.dim1;
+
+      if (is1D) {
+        // Handle 1D data
+        const xDomainLabel = Object.keys(domains.dim0.labels)[0];
+        const xDomain = domains.dim0.labels[xDomainLabel];
+        const xValues = Array.from(
+          {length: dimensions.dim0.int},
+          (_, i) =>
+            xDomain.start +
+            (i / (dimensions.dim0.int - 1)) * (xDomain.stop - xDomain.start)
+        );
+
+        const yRangeLabel = Object.keys(ranges)[0];
+        const yRange = ranges[yRangeLabel];
+        const yValues = yRange.data.split(",").map(parseFloat);
+
+        // Plot 1D line chart
+        const lineChartDiv = document.createElement("div");
+        plotArea.appendChild(lineChartDiv);
+
+        const trace = {
+          x: xValues,
+          y: yValues,
+          type: "scatter",
+          mode: "lines",
+        };
+
+        const layout = {
+          xaxis: {title: `${xDomainLabel} (${xDomain.unit})`},
+          yaxis: {title: `${yRangeLabel} (${yRange.unit})`},
+          margin: {l: 40, r: 20, t: 20, b: 40}
+        };
+
+        Plotly.newPlot(lineChartDiv, [trace], layout, {responsive: true});
+      } else {
+        // Handle 2D data
+        const xDomainLabel = Object.keys(domains.dim0.labels)[0];
+        const xDomain = domains.dim0.labels[xDomainLabel];
+        const yDomainLabel = Object.keys(domains.dim1.labels)[0];
+        const yDomain = domains.dim1.labels[yDomainLabel];
+
+        const xValues = Array.from(
+          {length: dimensions.dim0.int},
+          (_, i) =>
+            xDomain.start +
+            (i / (dimensions.dim0.int - 1)) * (xDomain.stop - xDomain.start)
+        );
+        const yValues = Array.from(
+          {length: dimensions.dim1.int},
+          (_, i) =>
+            yDomain.start +
+            (i / (dimensions.dim1.int - 1)) * (yDomain.stop - yDomain.start)
+        );
+
+        const zRangeLabel = Object.keys(ranges)[0];
+        const zRange = ranges[zRangeLabel];
+        const rangeData = zRange.data.split(",").map(parseFloat);
+        const zValues = [];
+        for (let i = 0; i < dimensions.dim0.int; i++) {
+          zValues.push(rangeData.slice(i * dimensions.dim1.int, (i + 1) * dimensions.dim1.int));
+        }
+
+        // Plot heatmap
+        const heatmapDiv = document.createElement("div");
+        plotArea.appendChild(heatmapDiv);
+
+        const trace = {
+          x: xValues,
+          y: yValues,
+          z: zValues,
+          type: "heatmap",
+          colorscale: "Viridis",
+        };
+
+        const layout = {
+          xaxis: {title: `${xDomainLabel} (${xDomain.unit})`},
+          yaxis: {title: `${yDomainLabel} (${yDomain.unit})`},
+          margin: {l: 40, r: 20, t: 20, b: 40}
+        };
+
+        Plotly.newPlot(heatmapDiv, [trace], layout, {responsive: true});
+      }
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (document.activeElement.id === 'search') return;
+      if (!['ArrowUp', 'ArrowDown', 'k', 'j', 'h', 'PageUp', 'PageDown'].includes(e.key)) return;
+      
+      e.preventDefault();
+
+      if (e.key === 'h') {
+        document.getElementById("sidebar-toggle").click();
+        return;
+      }
+
+      if (displayedFiles.length === 0) return;
+
+      if (e.key === 'PageUp') {
+        selectFileByData(displayedFiles[0]);
+        return;
+      }
+      if (e.key === 'PageDown') {
+        selectFileByData(displayedFiles[displayedFiles.length - 1]);
+        return;
+      }
+      
+      const currentIndex = displayedFiles.findIndex(f => f.file_name === selectedFileIdentifier);
+
+      if (currentIndex === -1) {
+          selectFileByData(displayedFiles[0]);
+          return;
+      }
+
+      let nextIndex = currentIndex;
+      if (e.key === 'ArrowUp' || e.key === 'k') {
+        if (currentIndex > 0) {
+            nextIndex = currentIndex - 1;
+        }
+      } else { // ArrowDown or j
+        if (currentIndex < displayedFiles.length - 1) {
+            nextIndex = currentIndex + 1;
+        }
+      }
+      
+      if (nextIndex !== currentIndex) {
+        selectFileByData(displayedFiles[nextIndex]);
+      }
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      loadFiles();
+      // Refresh the file list every second (1000 milliseconds)                                                       
+      setInterval(loadFiles, 1000);
+    });
+  </script>
+</body>
+
+</html>
