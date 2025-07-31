@@ -1,5 +1,8 @@
-import { contextBridge, ipcRenderer } from "electron";
+const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("electron", {
-  openFile: () => ipcRenderer.invoke("dialog:openFile"),
+  openFile: async () => {
+    const result = await ipcRenderer.invoke("dialog:openFile");
+    return result;
+  },
 });

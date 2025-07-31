@@ -1,19 +1,26 @@
 import glob
-import importlib.resources
+import secrets
 from pathlib import Path
 from typing import Any
-
+import os
 import h5py
 from falcon_core.communications.hdf5.data import HDF5Data
 from falcon_core.communications.voltage_states import (
     DeviceVoltageStates,
 )
-from flask import Flask, jsonify, render_template, request, session
+from flask import Flask, jsonify, request, send_from_directory, session
+from flask_session import Session
 
 file_data_cache: dict[str, Any] = {}
 
-with importlib.resources.path("fish_viewer", "templates") as templates_path:
-    app = Flask(__name__, template_folder=templates_path)
+app = Flask(
+    __name__,
+    template_folder=Path().cwd().parent.parent / "src" / "fish_viewer" / "templates",
+    static_url_path="",
+)
+app.secret_key = secrets.token_hex(16)  # Generates a random 32-character hex string
+app.config["SESSION_TYPE"] = "filesystem"
+Session(app)
 
 
 def find_hdf5_files(directory: Path) -> list[Path]:
@@ -33,7 +40,11 @@ def set_database_directory():
 
     # Store the directory in the session
     session["database_directory"] = database_directory
-    return jsonify({"message": "Database directory set successfully"}), 200
+    os.environ["DATABASE_DIRECTORY"] = database_directory
+    app.logger.debug(f"Session after setting: {session}")
+    return jsonify(
+        {"message": f"Database directory set successfully as {database_directory}"}
+    ), 200
 
 
 @app.route("/api/files")
@@ -41,9 +52,12 @@ def list_files():
     """Return list of available HDF5 files with metadata, sorted by timestamp."""
     global file_data_cache
 
-    database_directory = session.get("database_directory")
+    app.logger.debug(f"Session at list_files: {session}")  # Debugging line
+
+    # database_directory = session.get("database_directory")
+    database_directory = os.getenv("DATABASE_DIRECTORY")
     if not database_directory:
-        return jsonify({"error": "Database directory not set"}), 400
+        return jsonify({"error": "Database directory not set"}), 430
     try:
         current_paths = {str(p) for p in find_hdf5_files(Path(database_directory))}
         cached_paths = set(file_data_cache.keys())
@@ -164,9 +178,14 @@ def get_file_data(
         return jsonify({"error": str(e)}), 500
 
 
+# Serve the main HTML file
 @app.route("/")
 def index():
-    return render_template("index.html")
+    app.logger.debug("Serving the main HTML")
+    if app.template_folder is None:
+        msg = "The selected template folder does not exist"
+        raise RuntimeError(msg)
+    return send_from_directory(app.template_folder, "index.html")
 
 
 # def log_hdf5_contents(group, parent_key=""):
@@ -188,6 +207,8 @@ def index():
 
 def main():
     """Entry point to run the Flask web server."""
+    print("The main of the flask app has been entered")
+    print(f"The current working directory is {Path.cwd()}")
     app.run(debug=True, host="0.0.0.0", port=5002)
 
 

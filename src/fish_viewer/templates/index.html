@@ -1,5 +1,6 @@
 <!doctype html>
 <html>
+  <meta charset="utf-8" />
   <head>
     <title>HDF5 Data Viewer</title>
     <link
@@ -290,6 +291,11 @@
           .getElementById("search")
           .value.toLowerCase();
 
+        console.log("allSessions:", allSessions); // Debugging line
+        if (allSessions.length === 0) {
+          console.log("no sessions found, not rendering the list");
+          return;
+        }
         allSessions.forEach((session, index) => {
           let filesInSession = session.files;
 
@@ -377,7 +383,7 @@
         statusIndicator.style.backgroundColor = "red"; // Set status to red while loading
 
         try {
-          const resp = await fetch("/api/files");
+          const resp = await fetch("http://localhost:5002/api/files");
           const newSessions = await resp.json();
 
           if (JSON.stringify(allSessions) === JSON.stringify(newSessions)) {
@@ -485,8 +491,6 @@
           document.getElementById("content").classList.toggle("collapsed");
         });
 
-      const { dialog } = require("electron").remote; // Ensure you have access to the Electron dialog
-
       document
         .getElementById("data-browse")
         .addEventListener("click", async () => {
@@ -497,7 +501,7 @@
             console.log("Selected database directory:", databaseDirectory);
 
             // Send the directory to the server
-            fetch("/api/set_database_directory", {
+            fetch("http://localhost:5002/api/set_database_directory", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",

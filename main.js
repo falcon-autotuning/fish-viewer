@@ -1,14 +1,16 @@
 import { app, BrowserWindow, ipcMain, dialog } from "electron";
-import path from "path";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
 import { execFile } from "child_process";
-const __dirname = path.resolve(); // Add this line to define __dirname
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 function createWindow() {
   const win = new BrowserWindow({
     width: 800,
     height: 600,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"), // Use a preload script
+      preload: join(__dirname, "preload.js"), // Use a preload script
       contextIsolation: true, // Enable context isolation
       enableRemoteModule: false, // Disable remote module
       nodeIntegration: false,
@@ -16,25 +18,37 @@ function createWindow() {
   });
   win.loadFile("src/fish_viewer/templates/index.html");
   let backend;
-  backend = path.join(process.cwd(), "dist/app");
-  execFile(backend, { windowsHide: true }, (err, stdout, stderr) => {
-    if (err) {
-      console.error("Error executing file:", err);
-      return;
-    }
-    if (stdout) {
-      console.log(stdout);
-    }
-    if (stderr) {
-      console.error("stderr:", stderr);
-    }
+  backend = join(process.cwd(), "../app");
+  const flaskProcess = execFile(
+    backend,
+    { windowsHide: true },
+    (err, stdout, stderr) => {
+      if (err) {
+        console.error("Error executing file:", err);
+        return;
+      }
+      if (stdout) {
+        console.log(stdout);
+      }
+      if (stderr) {
+        console.error("stderr:", stderr);
+      }
+    },
+  );
+  // Optionally, listen to the output streams
+  flaskProcess.stdout.on("data", (data) => {
+    console.log(`Flask stdout: ${data}`);
+  });
+
+  flaskProcess.stderr.on("data", (data) => {
+    console.error(`Flask stderr: ${data}`);
   });
 }
 app.whenReady().then(createWindow);
 // Handle dialog requests
 ipcMain.handle("dialog:openFile", async () => {
   const result = await dialog.showOpenDialog({
-    properties: ["openFile"],
+    properties: ["openDirectory"],
   });
   return result;
 });
