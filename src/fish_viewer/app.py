@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-import falcon  # noqa: F401
 
 # from falcon_core.communications.messages.measurement_request import MeasurementRequest
 # from falcon_core.communications.messages.measurement_response import MeasurementResponse
