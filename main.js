@@ -6,6 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 function createWindow() {
+  console.log("Creating a application window");
   const win = new BrowserWindow({
     width: 800,
     height: 600,
@@ -16,9 +17,15 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+
   win.loadFile("src/fish_viewer/templates/index.html");
   let backend;
-  backend = join(process.env.FISH_VIEWER_INSTALLATION_DIRECTORY);
+  console.log(
+    "The directory for the python backend is located at:",
+    process.env.FISH_VIEWER_INSTALLATION_DIRECTORY,
+  );
+  backend = join(process.env.FISH_VIEWER_INSTALLATION_DIRECTORY, "/app");
+  console.log("The application for the python backend is located at:", backend);
   const flaskProcess = execFile(
     backend,
     { windowsHide: true },

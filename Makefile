@@ -1,5 +1,5 @@
 DIST_DIR = dist/linux-unpacked
-FISH_VIEWER_INSTALLATION_DIRECTORY= $(CURDIR)/dist/app
+FISH_VIEWER_INSTALLATION_DIRECTORY= $(shell pwd)/dist
 
 .PHONY: install-python 
 install-python: 
@@ -26,19 +26,26 @@ launch:
 .PHONY: create-executable 
 create-executable:
 	sudo rm -f /usr/bin/fish; \
-	sudo ln -s $(CURDIR)/$(DIST_DIR)/fish-viewer /usr/bin/fish
+	sudo ln -s $(shell pwd)/$(DIST_DIR)/fish-viewer /usr/bin/fish
 
 .PHONY: install
-install: build create-executable create-desktop-file
+install: build create-executable create-desktop-file create-wrapper-script
 	@echo "Install completed successfully"
+
+.PHONY: create-wrapper-script
+create-wrapper-script:
+	echo "#!/bin/bash" > $(DIST_DIR)/launch-fish-viewer.sh; \
+	echo "export FISH_VIEWER_INSTALLATION_DIRECTORY=$(FISH_VIEWER_INSTALLATION_DIRECTORY)" >> $(DIST_DIR)/launch-fish-viewer.sh; \
+	echo "exec $(CURDIR)/$(DIST_DIR)/fish-viewer" >> $(DIST_DIR)/launch-fish-viewer.sh; \
+	chmod +x $(DIST_DIR)/launch-fish-viewer.sh
 
 .PHONY: create-desktop-file
 create-desktop-file:
-	export FISH_VIEWER_INSTALLATION_DIRECTORY=$(FISH_VIEWER_INSTALLATION_DIRECTORY); \
 	echo "[Desktop Entry]" > $(DIST_DIR)/fish-viewer.desktop; \
 	echo "Name=Fish Viewer" >> $(DIST_DIR)/fish-viewer.desktop; \
-	echo "Exec=$(CURDIR)/$(DIST_DIR)/fish-viewer" >> $(DIST_DIR)/fish-viewer.desktop; \
+	echo "Exec=$(CURDIR)/$(DIST_DIR)/launch-fish-viewer.sh" >> $(DIST_DIR)/fish-viewer.desktop; \
 	echo "Type=Application" >> $(DIST_DIR)/fish-viewer.desktop; \
 	echo "Categories=Utility;" >> $(DIST_DIR)/fish-viewer.desktop; \
+	cat $(DIST_DIR)/fish-viewer.desktop; \
 	chmod +x $(DIST_DIR)/fish-viewer.desktop; \
 	cp $(DIST_DIR)/fish-viewer.desktop ~/.local/share/applications/
