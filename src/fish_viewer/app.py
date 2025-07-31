@@ -16,7 +16,7 @@ from flask import Flask, jsonify, render_template
 HDF5_DIR = Path(os.path.join(Path.cwd()))
 file_data_cache: dict[str, Any] = {}
 
-with importlib.resources.path("templates") as templates_path:
+with importlib.resources.path("fish_viewer", "templates") as templates_path:
     app = Flask(__name__, template_folder=templates_path)
 
 
