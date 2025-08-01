@@ -1,0 +1,31 @@
+{
+  "name": "fish-viewer",
+  "version": "1.0.0",
+  "description": "a viewer for hdf5 files taken by the falcon instrument server",
+  "main": "main.js",
+  "repository": "git@github.com:falcon-autotuning/fish-viewer.git",
+  "author": "tjk144 <tkovach@wisc.edu>",
+  "license": "MIT",
+  "private": true,
+  "devDependencies": {
+    "electron": "^37.2.4",
+    "electron-builder": "^26.0.12"
+  },
+  "type": "module",
+  "build": {
+    "asar" : true,
+    "files": [
+        "**/*",
+        "!**/.venv/**"
+    ],
+    "appId": "myid",
+    "mac": {
+      "category": "database.viewer"
+    }
+  },
+  "scripts": {
+    "app:dir": "electron-builder --dir",
+    "app:dist": "electron-builder"
+  },
+  "postinstall": "electron-builder install-app-deps"
+}
