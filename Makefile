@@ -11,12 +11,16 @@ install-python:
 copy_preload:
 	cp ./preload.js ./$(DIST_DIR)/preload.js
 
+install-electron:
+	npm install --save-dev electron
+	npm install --save-dev electron-builder
+
 .PHONY: build-electron
 build-electron:
 	yarn app:dist
 
 .PHONY: build
-build: install-python build-electron copy_preload
+build: install-python install-electron build-electron copy_preload
 	@echo "Build completed successfully."
 
 .PHONY: launch
