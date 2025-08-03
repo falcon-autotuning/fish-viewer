@@ -3,8 +3,9 @@ FISH_VIEWER_INSTALLATION_DIRECTORY= $(shell pwd)/dist
 
 .PHONY: install-python 
 install-python: 
-	uv pip install pyinstaller
-	pyinstaller -F ./src/fish_viewer/app.py
+	uv venv .venv
+	. .venv/bin/activate && uv pip install . pyinstaller
+	. .venv/bin/activate && pyinstaller -F ./src/fish_viewer/app.py
 
 # Copy preload.js to the output directory
 .PHONY: copy_preload
