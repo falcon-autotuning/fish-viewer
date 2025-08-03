@@ -24,7 +24,7 @@ function createWindow() {
     "The directory for the python backend is located at:",
     process.env.FISH_VIEWER_INSTALLATION_DIRECTORY,
   );
-  backend = join(process.env.FISH_VIEWER_INSTALLATION_DIRECTORY, "/fish-viewer");
+  backend = join(process.env.FISH_VIEWER_INSTALLATION_DIRECTORY, "/fish-backend");
   console.log("The application for the python backend is located at:", backend);
   const flaskProcess = execFile(
     backend,

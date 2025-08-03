@@ -5,7 +5,7 @@ FISH_VIEWER_INSTALLATION_DIRECTORY= $(shell pwd)/dist
 install-python: 
 	uv venv .venv
 	. .venv/bin/activate && uv pip install . pyinstaller
-	. .venv/bin/activate && pyinstaller -F .venv/bin/fish-viewer
+	. .venv/bin/activate && pyinstaller -F .venv/bin/fish-backend
 
 # Copy preload.js to the output directory
 .PHONY: copy_preload
@@ -26,12 +26,12 @@ build: install-python install-electron build-electron copy_preload
 
 .PHONY: launch
 launch:
-	cd $(DIST_DIR); ./fish-viewer
+	cd $(DIST_DIR); ./fish-backend
 
 .PHONY: create-executable 
 create-executable:
 	sudo rm -f /usr/bin/fish-viewer; \
-	sudo ln -s $(shell pwd)/$(DIST_DIR)/fish-viewer /usr/bin/fish-viewer
+	sudo ln -s $(shell pwd)/$(DIST_DIR)/fish-backend /usr/bin/fish-viewer
 
 .PHONY: install
 install: create-executable create-wrapper-script create-desktop-file
@@ -41,7 +41,7 @@ install: create-executable create-wrapper-script create-desktop-file
 create-wrapper-script:
 	echo "#!/bin/bash" > $(DIST_DIR)/launch-fish-viewer.sh; \
 	echo "export FISH_VIEWER_INSTALLATION_DIRECTORY=$(FISH_VIEWER_INSTALLATION_DIRECTORY)" >> $(DIST_DIR)/launch-fish-viewer.sh; \
-	echo "exec $(CURDIR)/$(DIST_DIR)/fish-viewer" >> $(DIST_DIR)/launch-fish-viewer.sh; \
+	echo "exec $(CURDIR)/$(DIST_DIR)/fish-backend" >> $(DIST_DIR)/launch-fish-viewer.sh; \
 	chmod +x $(DIST_DIR)/launch-fish-viewer.sh
 
 .PHONY: create-desktop-file
