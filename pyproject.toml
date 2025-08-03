@@ -25,6 +25,7 @@ requires-python = ">=3.13"
 version = "0.0.0"
 dependencies = [
   "flask",
+  "flask-session",
   "falcon_core @ git+ssh://git@github.com/falcon-autotuning/falcon-core.git@dev",
 ]
 
