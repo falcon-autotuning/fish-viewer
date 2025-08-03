@@ -33,7 +33,7 @@ create-executable:
 	sudo ln -s $(shell pwd)/$(DIST_DIR)/fish-viewer /usr/bin/fish
 
 .PHONY: install
-install: build create-executable create-wrapper-script create-desktop-file
+install: create-executable create-wrapper-script create-desktop-file
 	@echo "Install completed successfully"
 
 .PHONY: create-wrapper-script
