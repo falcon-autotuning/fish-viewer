@@ -5,7 +5,7 @@ FISH_VIEWER_INSTALLATION_DIRECTORY= $(shell pwd)/dist
 install-python: 
 	uv venv .venv
 	. .venv/bin/activate && uv pip install . pyinstaller
-	. .venv/bin/activate && pyinstaller -F ./src/fish_viewer/app.py
+	. .venv/bin/activate && pyinstaller -F .venv/bin/fish-viewer
 
 # Copy preload.js to the output directory
 .PHONY: copy_preload
@@ -30,8 +30,8 @@ launch:
 
 .PHONY: create-executable 
 create-executable:
-	sudo rm -f /usr/bin/fish; \
-	sudo ln -s $(shell pwd)/$(DIST_DIR)/fish-viewer /usr/bin/fish
+	sudo rm -f /usr/bin/fish-viewer; \
+	sudo ln -s $(shell pwd)/$(DIST_DIR)/fish-viewer /usr/bin/fish-viewer
 
 .PHONY: install
 install: create-executable create-wrapper-script create-desktop-file
