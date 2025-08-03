@@ -212,7 +212,7 @@ def main():
     """Entry point to run the Flask web server."""
     print("The main of the flask app has been entered")
     print(f"The current working directory is {Path.cwd()}")
-    app.run(debug=True, host="0.0.0.0", port=5002)
+    app.run(host="0.0.0.0", port=5002)
 
 
 if __name__ == "__main__":
