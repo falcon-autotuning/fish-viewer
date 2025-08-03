@@ -12,8 +12,8 @@ copy_preload:
 	cp ./preload.js ./$(DIST_DIR)/preload.js
 
 install-electron:
-	npm install --save-dev electron
-	npm install --save-dev electron-builder
+	yarn add electron --dev 
+	yarn add electron-builder --dev
 
 .PHONY: build-electron
 build-electron:
