@@ -4,6 +4,7 @@ __pycache__/
 
 #javascript node files
 node_modules
+yarn.lock
 
 # .pyenv file
 .python-version
