@@ -48,6 +48,21 @@ APPLICATIONS_DIR := $(HOME)/.local/share/applications
 DESKTOP_FILE := $(APPLICATIONS_DIR)/$(PROJECT_NAME).desktop
 
 # ------------------------------------------------------------
+# Native library packaging
+# ------------------------------------------------------------
+
+VCPKG_TRIPLET ?= x64-linux-dynamic
+
+VCPKG_LIB_DIR := \
+	$(ROOT_DIR)/vcpkg_installed/$(VCPKG_TRIPLET)/lib
+
+STAGED_LIB_DIR := $(ELECTRON_RESOURCES_DIR)/lib
+
+PATCHELF ?= patchelf
+
+APPIMAGE_PATTERN := $(DIST_DIR)/*.AppImage
+
+# ------------------------------------------------------------
 # Test configuration
 # ------------------------------------------------------------
 
@@ -64,7 +79,11 @@ CTEST_ARGS ?= --output-on-failure
 	electron-deps electron-dev electron-build \
 	stage-backend stage-html stage-resources \
 	package install uninstall launch \
-	clean clean-electron clean-all
+	clean clean-electron clean-all \
+	stage-libs \
+	patch-backend \
+	stage-resources \
+	appimage
 
 # ============================================================
 # Help
@@ -140,6 +159,24 @@ electron-dev: stage-backend stage-html electron-deps ## Launch Electron
 
 ##@ Packaging
 
+stage-libs: stage-backend ## Stage required vcpkg shared libraries
+	@echo "[package] Staging native libraries..."
+	@bash scripts/stage-linux-libs.sh \
+		"$(STAGED_BACKEND)" \
+		"$(VCPKG_LIB_DIR)" \
+		"$(STAGED_LIB_DIR)"
+
+patch-backend: stage-libs ## Configure backend library search path
+	@echo "[package] Configuring backend RPATH..."
+	@command -v "$(PATCHELF)" >/dev/null || \
+		(echo "patchelf is required for AppImage packaging" && exit 1)
+	@$(PATCHELF) \
+		--set-rpath '$$ORIGIN/lib' \
+		"$(STAGED_BACKEND)"
+
+stage-resources: patch-backend stage-html ## Stage all Electron resources
+	@echo "[package] Native resources ready."
+
 stage-html: ## Stage HTML frontend for Crow
 	@mkdir -p "$(ELECTRON_RESOURCES_DIR)/frontend"
 	@cp "$(HTML_SOURCE)" "$(STAGED_HTML)"
@@ -149,11 +186,18 @@ stage-backend: build ## Stage C++ backend for Electron Builder
 	@cp "$(BACKEND_EXECUTABLE)" "$(STAGED_BACKEND)"
 	@chmod +x "$(STAGED_BACKEND)"
 
-electron-build: electron-deps stage-backend stage-html ## Package Electron application
+electron-build: electron-deps stage-resources ## Package Electron application
 	@yarn app:dist
 
 package: electron-build ## Build complete Fish Viewer application
 	@echo "[package] Application available at $(ELECTRON_DIST_DIR)"
+
+appimage: test stage-resources electron-deps ## Build a tested Linux AppImage
+	@echo "[appimage] Building Fish Viewer AppImage..."
+	@yarn app:dist --linux AppImage
+	@echo ""
+	@echo "[appimage] Generated artifacts:"
+	@ls -lh $(APPIMAGE_PATTERN)
 
 ##@ Installation
 

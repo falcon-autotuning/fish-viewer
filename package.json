@@ -32,17 +32,12 @@
     "extraResources": [
       {
         "from": "build/electron-resources",
-        "to": ".",
-        "filter": [
-          "fish-backend",
-          "fish-backend.exe",
-          "frontend/**/*"
-        ]
+        "to": "."
       }
     ],
     "linux": {
       "target": [
-        "dir"
+        "AppImage"
       ],
       "category": "Science"
     }

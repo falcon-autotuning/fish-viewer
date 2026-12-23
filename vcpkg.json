@@ -1,6 +1,6 @@
 {
   "name": "fish-viewer",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "description": "Falcon core Hdf5 viewer",
   "homepage": "https://github.com/falcon-autotuning/fish-viewer",
   "license": "MPL-2.0",
