@@ -57,6 +57,7 @@ target_link_libraries(fish-viewer-backend
 
     PRIVATE
         hdf5::hdf5_cpp-shared
+        hdf5::hdf5-shared
 )
 
 add_executable(fish-backend

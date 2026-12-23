@@ -1,12 +1,17 @@
 #include "fixtures/MeasurementFixture.hpp"
 #include "fixtures/ServerTestFixture.hpp"
 
-#include <gtest/gtest.h>
-
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <future>
+#include <gtest/gtest.h>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
+using fish_viewer::testing::HttpResult;
 using fish_viewer::testing::json;
 using fish_viewer::testing::MeasurementSpec;
 using fish_viewer::testing::ServerTestFixture;
@@ -800,6 +805,312 @@ TEST_F(ServerIntegrationTests, PreservesUnmappedInstrumentPort) {
   EXPECT_EQ(domain["unit"], "V");
 
   EXPECT_EQ(domain["instrument"], "test-instrument");
+}
+
+TEST_F(ServerIntegrationTests, ConcurrentFileRequestsReturnConsistentResults) {
+
+  constexpr int kFileCount = 20;
+  constexpr int kRequestCount = 12;
+
+  for (int i = 0; i < kFileCount; ++i) {
+
+    MeasurementSpec spec;
+
+    spec.filename = "measurement_" + std::to_string(i) + ".hdf5";
+
+    spec.title = "Measurement " + std::to_string(i);
+
+    spec.timestamp = 1000 + i;
+
+    spec.unique_id = i + 1;
+
+    writeMeasurement(database_directory_, spec);
+  }
+
+  ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
+
+  std::vector<std::future<HttpResult>> futures;
+
+  for (int i = 0; i < kRequestCount; ++i) {
+
+    futures.push_back(
+        std::async(std::launch::async, [this]() { return get("/api/files"); }));
+  }
+
+  for (auto &future : futures) {
+
+    ASSERT_EQ(future.wait_for(std::chrono::seconds(30)),
+              std::future_status::ready);
+
+    const auto response = future.get();
+
+    ASSERT_EQ(response.status, 200);
+
+    const auto sessions = response.jsonBody();
+
+    ASSERT_EQ(sessions.size(), 1);
+
+    EXPECT_EQ(sessions[0]["files"].size(), kFileCount);
+  }
+}
+
+TEST_F(ServerIntegrationTests, ConcurrentReadsPreserveCachedMeasurements) {
+
+  constexpr int kFileCount = 15;
+  constexpr int kWorkerCount = 8;
+  constexpr int kRequestsPerWorker = 5;
+
+  for (int i = 0; i < kFileCount; ++i) {
+
+    MeasurementSpec spec;
+
+    spec.filename = "cached_" + std::to_string(i) + ".hdf5";
+
+    spec.title = "Cached " + std::to_string(i);
+
+    spec.unique_id = i + 1;
+
+    writeMeasurement(database_directory_, spec);
+  }
+
+  ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
+
+  // Populate the cache first.
+  ASSERT_EQ(get("/api/files").status, 200);
+
+  std::atomic<int> failures{0};
+
+  std::vector<std::thread> workers;
+
+  for (int worker = 0; worker < kWorkerCount; ++worker) {
+
+    workers.emplace_back([this, &failures]() {
+      for (int request = 0; request < kRequestsPerWorker; ++request) {
+
+        try {
+
+          const auto response = get("/api/files");
+
+          if (response.status != 200) {
+            ++failures;
+            continue;
+          }
+
+          const auto sessions = response.jsonBody();
+
+          if (sessions.size() != 1 ||
+              sessions[0]["files"].size() != kFileCount) {
+
+            ++failures;
+          }
+
+        } catch (...) {
+
+          ++failures;
+        }
+      }
+    });
+  }
+
+  for (auto &worker : workers) {
+    worker.join();
+  }
+
+  EXPECT_EQ(failures.load(), 0);
+
+  // Verify the cache remains usable afterward.
+  const auto response = get("/api/files");
+
+  ASSERT_EQ(response.status, 200);
+
+  ASSERT_EQ(response.jsonBody().size(), 1);
+
+  EXPECT_EQ(response.jsonBody()[0]["files"].size(), kFileCount);
+}
+
+TEST_F(ServerIntegrationTests,
+       ConcurrentDirectorySwitchDoesNotMixMeasurements) {
+
+  const auto first_directory = database_directory_;
+
+  const auto second_directory = temporary_directory_ / "second-database";
+
+  std::filesystem::create_directories(second_directory);
+
+  constexpr int kFileCount = 10;
+
+  for (int i = 0; i < kFileCount; ++i) {
+
+    MeasurementSpec first;
+
+    first.filename = "first_" + std::to_string(i) + ".hdf5";
+
+    first.title = "FIRST";
+
+    first.unique_id = i + 1;
+
+    writeMeasurement(first_directory, first);
+
+    MeasurementSpec second;
+
+    second.filename = "second_" + std::to_string(i) + ".hdf5";
+
+    second.title = "SECOND";
+
+    second.unique_id = i + 100;
+
+    writeMeasurement(second_directory, second);
+  }
+
+  ASSERT_EQ(setDatabaseDirectory(first_directory).status, 200);
+
+  std::atomic<int> failures{0};
+
+  std::thread reader([this, &failures]() {
+    for (int i = 0; i < 20; ++i) {
+
+      try {
+
+        const auto response = get("/api/files");
+
+        // A directory change can legitimately invalidate
+        // an in-progress scan.
+        if (response.status == 409) {
+          continue;
+        }
+
+        if (response.status != 200) {
+          ++failures;
+          continue;
+        }
+
+        const auto sessions = response.jsonBody();
+
+        if (sessions.empty()) {
+          continue;
+        }
+
+        bool has_first = false;
+        bool has_second = false;
+
+        for (const auto &session : sessions) {
+
+          for (const auto &file : session["files"]) {
+
+            const auto title = file["measurement_title"].get<std::string>();
+
+            if (title == "FIRST") {
+              has_first = true;
+            }
+
+            if (title == "SECOND") {
+              has_second = true;
+            }
+          }
+        }
+
+        if (has_first && has_second) {
+          ++failures;
+        }
+
+      } catch (...) {
+
+        ++failures;
+      }
+    }
+  });
+
+  std::thread switcher([this, &failures, first_directory, second_directory]() {
+    for (int i = 0; i < 10; ++i) {
+
+      const auto &directory = i % 2 == 0 ? second_directory : first_directory;
+
+      try {
+
+        if (setDatabaseDirectory(directory).status != 200) {
+          ++failures;
+        }
+
+      } catch (...) {
+
+        ++failures;
+      }
+    }
+  });
+
+  reader.join();
+  switcher.join();
+
+  EXPECT_EQ(failures.load(), 0);
+
+  // Finish with a known directory.
+  ASSERT_EQ(setDatabaseDirectory(second_directory).status, 200);
+
+  const auto response = get("/api/files");
+
+  ASSERT_EQ(response.status, 200);
+
+  const auto sessions = response.jsonBody();
+
+  ASSERT_EQ(sessions.size(), 1);
+
+  ASSERT_EQ(sessions[0]["files"].size(), kFileCount);
+
+  for (const auto &file : sessions[0]["files"]) {
+
+    EXPECT_EQ(file["measurement_title"], "SECOND");
+  }
+}
+
+TEST_F(ServerIntegrationTests, ConcurrentRequestsSurviveInvalidHDF5Files) {
+
+  constexpr int kValidFiles = 10;
+  constexpr int kInvalidFiles = 10;
+  constexpr int kRequests = 8;
+
+  for (int i = 0; i < kValidFiles; ++i) {
+
+    MeasurementSpec spec;
+
+    spec.filename = "valid_" + std::to_string(i) + ".hdf5";
+
+    spec.title = "Valid " + std::to_string(i);
+
+    spec.unique_id = i + 1;
+
+    writeMeasurement(database_directory_, spec);
+  }
+
+  for (int i = 0; i < kInvalidFiles; ++i) {
+
+    createTextFile("invalid_" + std::to_string(i) + ".hdf5",
+                   "This is not valid HDF5 data");
+  }
+
+  ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
+
+  std::vector<std::future<HttpResult>> futures;
+
+  for (int i = 0; i < kRequests; ++i) {
+
+    futures.push_back(
+        std::async(std::launch::async, [this]() { return get("/api/files"); }));
+  }
+
+  for (auto &future : futures) {
+
+    const auto response = future.get();
+
+    ASSERT_EQ(response.status, 200);
+
+    const auto sessions = response.jsonBody();
+
+    ASSERT_EQ(sessions.size(), 1);
+
+    EXPECT_EQ(sessions[0]["files"].size(), kValidFiles);
+  }
+
+  EXPECT_EQ(get("/api/health").status, 200);
 }
 
 } // namespace

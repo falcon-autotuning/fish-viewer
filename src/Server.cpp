@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <hdf5.h>
 #include <iostream>
 #include <map>
 #include <set>
@@ -11,6 +12,23 @@
 #include <utility>
 
 namespace fish_viewer {
+
+void printHDF5ThreadSafety() {
+
+  hbool_t is_threadsafe = 0;
+
+  const herr_t status = H5is_library_threadsafe(&is_threadsafe);
+
+  if (status < 0) {
+
+    std::cerr << "Unable to determine HDF5 thread safety" << std::endl;
+
+    return;
+  }
+
+  std::cout << "HDF5 library thread safety: "
+            << (is_threadsafe ? "enabled" : "disabled") << std::endl;
+}
 
 Server::Server(std::string host, std::uint16_t port)
     : host_(std::move(host)), port_(port) {
@@ -26,8 +44,11 @@ Server::Server(std::string host, std::uint16_t port)
 }
 
 void Server::run() {
+
   std::cout << "Starting fish-viewer backend at http://" << host_ << ":"
             << port_ << std::endl;
+
+  printHDF5ThreadSafety();
 
   app_.bindaddr(host_).port(port_).multithreaded().run();
 }
@@ -111,8 +132,8 @@ Server::handleSetDatabaseDirectory(const crow::request &request) {
 
       database_directory_ = directory;
 
-      // Files from the previous database must not
-      // remain visible after switching directories.
+      ++database_generation_;
+
       file_cache_.clear();
     }
 
@@ -178,7 +199,10 @@ CachedFile Server::loadFile(const fs::path &path) const {
   file.last_modified = fs::last_write_time(path);
   file.file_size = fs::file_size(path);
 
-  file.data = HDF5Adapter::fromFile(path);
+  {
+    std::lock_guard<std::mutex> lock(hdf5_mutex_);
+    file.data = HDF5Adapter::fromFile(path);
+  }
 
   if (!file.data.is_object()) {
     throw std::runtime_error("HDF5 adapter did not return a JSON object");
@@ -208,32 +232,33 @@ CachedFile Server::loadFile(const fs::path &path) const {
   return file;
 }
 
-json Server::buildSessionResponse(const std::vector<CachedFile> &files) const {
+json Server::buildSessionResponse(
+    const std::vector<std::shared_ptr<const CachedFile>> &files) const {
 
-  std::map<std::string, std::vector<const CachedFile *>> sessions;
+  using FilePtr = std::shared_ptr<const CachedFile>;
+
+  std::map<std::string, std::vector<FilePtr>> sessions;
 
   for (const auto &file : files) {
-    sessions[file.session_id].push_back(&file);
+    sessions[file->session_id].push_back(file);
   }
 
   struct SessionGroup {
     std::string id;
-    std::vector<const CachedFile *> files;
+    std::vector<FilePtr> files;
     double newest_timestamp;
   };
 
   std::vector<SessionGroup> groups;
 
   for (auto &[session_id, session_files] : sessions) {
-
     std::sort(session_files.begin(), session_files.end(),
-              [](const CachedFile *a, const CachedFile *b) {
+              [](const FilePtr &a, const FilePtr &b) {
                 return a->timestamp > b->timestamp;
               });
 
     const double newest =
         session_files.empty() ? 0.0 : session_files.front()->timestamp;
-
     groups.push_back({session_id, std::move(session_files), newest});
   }
 
@@ -255,7 +280,8 @@ json Server::buildSessionResponse(const std::vector<CachedFile> &files) const {
 
     json session_files = json::array();
 
-    for (const CachedFile *file : group.files) {
+    for (const auto &file : group.files) {
+
       session_files.push_back({{"file_name", file->path.string()},
                                {"data", file->data},
                                {"measurement_title", file->measurement_title},
@@ -274,14 +300,41 @@ json Server::buildSessionResponse(const std::vector<CachedFile> &files) const {
 
 crow::response Server::handleListFiles() {
 
-  const auto directory = databaseDirectory();
-
-  if (!directory) {
-    // Preserve your existing API status code.
-    return errorResponse("Database directory not set", 400);
-  }
-
   try {
+
+    // Prevent redundant concurrent cache refreshes.
+    std::unique_lock<std::mutex> scan_lock(scan_mutex_);
+
+    using FilePtr = std::shared_ptr<const CachedFile>;
+
+    using FileCache = std::unordered_map<std::string, FilePtr>;
+
+    // --------------------------------------------------------
+    // Phase 1: Snapshot shared state
+    // --------------------------------------------------------
+
+    std::optional<fs::path> directory;
+    std::uint64_t generation = 0;
+    FileCache working_cache;
+
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+
+      directory = database_directory_;
+      generation = database_generation_;
+
+      if (!directory) {
+        return errorResponse("Database directory not set", 400);
+      }
+
+      // Copies shared_ptr objects, not measurement JSON.
+      working_cache = file_cache_;
+    }
+
+    // --------------------------------------------------------
+    // Phase 2: Scan filesystem without holding mutex_
+    // --------------------------------------------------------
+
     const auto paths = findHDF5Files(*directory);
 
     std::set<std::string> current_paths;
@@ -290,73 +343,102 @@ crow::response Server::handleListFiles() {
       current_paths.insert(path.string());
     }
 
-    std::vector<CachedFile> results;
+    // Remove deleted files from the working snapshot.
+    for (auto it = working_cache.begin(); it != working_cache.end();) {
+
+      if (!current_paths.contains(it->first)) {
+        it = working_cache.erase(it);
+      } else {
+        ++it;
+      }
+    }
+
+    // --------------------------------------------------------
+    // Phase 3: Load new or modified files
+    // --------------------------------------------------------
+
+    for (const auto &path : paths) {
+
+      const std::string key = path.string();
+
+      try {
+
+        const auto modified = fs::last_write_time(path);
+        const auto size = fs::file_size(path);
+
+        const auto cached = working_cache.find(key);
+
+        const bool needs_reload = cached == working_cache.end() ||
+                                  cached->second->last_modified != modified ||
+                                  cached->second->file_size != size;
+
+        if (!needs_reload) {
+          continue;
+        }
+
+        // Expensive HDF5 operation occurs without mutex_.
+        CachedFile loaded = loadFile(path);
+
+        // Publish an immutable measurement object.
+        FilePtr new_file =
+            std::make_shared<const CachedFile>(std::move(loaded));
+
+        working_cache.insert_or_assign(key, std::move(new_file));
+
+      } catch (const H5::Exception &e) {
+
+        std::cerr << "HDF5 error processing file " << path << ": "
+                  << e.getDetailMsg() << std::endl;
+
+      } catch (const std::exception &e) {
+
+        std::cerr << "Error processing file " << path << ": " << e.what()
+                  << std::endl;
+      }
+    }
+
+    // --------------------------------------------------------
+    // Phase 4: Construct response snapshot
+    // --------------------------------------------------------
+
+    std::vector<FilePtr> results;
+
+    results.reserve(working_cache.size());
+
+    for (const auto &[path, file] : working_cache) {
+      results.push_back(file);
+    }
+
+    // --------------------------------------------------------
+    // Phase 5: Commit updated cache
+    // --------------------------------------------------------
 
     {
       std::lock_guard<std::mutex> lock(mutex_);
 
-      // If the directory changed while scanning,
-      // discard this request's stale result.
-      if (!database_directory_ || *database_directory_ != *directory) {
+      if (database_generation_ != generation) {
 
         return errorResponse("Database directory changed during scan", 409);
       }
 
-      // Remove deleted files.
-      for (auto it = file_cache_.begin(); it != file_cache_.end();) {
-
-        if (!current_paths.contains(it->first)) {
-          it = file_cache_.erase(it);
-        } else {
-          ++it;
-        }
-      }
-
-      // Load new or modified files.
-      for (const auto &path : paths) {
-
-        const std::string key = path.string();
-
-        try {
-          const auto modified = fs::last_write_time(path);
-
-          const auto size = fs::file_size(path);
-
-          auto cached = file_cache_.find(key);
-
-          const bool needs_reload = cached == file_cache_.end() ||
-                                    cached->second.last_modified != modified ||
-                                    cached->second.file_size != size;
-
-          if (needs_reload) {
-            file_cache_[key] = loadFile(path);
-          }
-
-        } catch (const H5::Exception &e) {
-          std::cerr << "HDF5 error processing file " << path << ": "
-                    << e.getDetailMsg() << std::endl;
-
-        } catch (const std::exception &e) {
-          std::cerr << "Error processing file " << path << ": " << e.what()
-                    << std::endl;
-        }
-      }
-
-      results.reserve(file_cache_.size());
-
-      for (const auto &[path, file] : file_cache_) {
-        results.push_back(file);
-      }
+      // Constant-time map swap.
+      file_cache_.swap(working_cache);
     }
 
+    // Other requests can now refresh the cache.
+    scan_lock.unlock();
+
+    // JSON serialization happens outside both mutexes.
     return jsonResponse(buildSessionResponse(results));
 
   } catch (const H5::Exception &e) {
+
     std::cerr << "HDF5 error listing files: " << e.getDetailMsg() << std::endl;
 
     return errorResponse("Failed to read HDF5 data", 500);
 
   } catch (const std::exception &e) {
+
     std::cerr << "Error listing files: " << e.what() << std::endl;
 
     return errorResponse(e.what(), 500);
@@ -400,7 +482,12 @@ crow::response Server::handleGetFileData(const std::string &filename) {
       return errorResponse("Unsupported file type", 400);
     }
 
-    return jsonResponse(HDF5Adapter::fromFile(requested));
+    json data;
+    {
+      std::lock_guard<std::mutex> lock(hdf5_mutex_);
+      data = HDF5Adapter::fromFile(requested);
+    }
+    return jsonResponse(data);
 
   } catch (const H5::Exception &e) {
     std::cerr << "HDF5 error reading file: " << e.getDetailMsg() << std::endl;

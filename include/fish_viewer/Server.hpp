@@ -1,12 +1,14 @@
 #pragma once
 
 #include <crow.h>
-#include <nlohmann/json.hpp>
-
+#include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace fish_viewer {
@@ -52,7 +54,8 @@ private:
 
   CachedFile loadFile(const fs::path &path) const;
 
-  json buildSessionResponse(const std::vector<CachedFile> &files) const;
+  json buildSessionResponse(
+      const std::vector<std::shared_ptr<const CachedFile>> &files) const;
 
   std::optional<fs::path> databaseDirectory() const;
 
@@ -66,11 +69,28 @@ private:
   std::string host_;
   std::uint16_t port_;
 
+  // Protects database_directory_, database_generation_,
+  // and file_cache_.
+  //
+  // Never held during filesystem scanning or HDF5 reads.
   mutable std::mutex mutex_;
+  mutable std::mutex hdf5_mutex_;
+
+  // Prevents multiple /api/files requests from independently
+  // loading the same measurements.
+  //
+  // This mutex does not protect database_directory_.
+  // Directory changes can proceed while files are loading.
+  mutable std::mutex scan_mutex_;
 
   std::optional<fs::path> database_directory_;
 
-  std::unordered_map<std::string, CachedFile> file_cache_;
+  // Incremented whenever the database directory changes.
+  // Used to reject results from an outdated scan.
+  std::uint64_t database_generation_ = 0;
+
+  std::unordered_map<std::string, std::shared_ptr<const CachedFile>>
+      file_cache_;
 };
 
 } // namespace fish_viewer
