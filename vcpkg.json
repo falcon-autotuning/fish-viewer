@@ -1,0 +1,44 @@
+{
+  "name": "fish-viewer",
+  "version": "0.0.1",
+  "description": "Falcon core Hdf5 viewer",
+  "homepage": "https://github.com/falcon-autotuning/fish-viewer",
+  "license": "MPL-2.0",
+  "dependencies": [
+    {
+      "name": "xtensor",
+      "version>=": "0.25.0"
+    },
+    {
+      "name": "yaml-cpp",
+      "version>=": "0.8.0"
+    },
+    {
+      "name": "falcon-core",
+      "version>=": "1.2.19"
+    },
+    "crow",
+    "gtest",
+    {
+      "name": "hdf5",
+      "features": [
+        "cpp"
+      ]
+    }
+  ],
+  "builtin-baseline": "9942fb5f996ea431c5ed8fb8d2a53f31d08df62e",
+  "overrides": [
+    {
+      "name": "xtensor",
+      "version": "0.25.0"
+    },
+    {
+      "name": "xtl",
+      "version": "0.7.5"
+    },
+    {
+      "name": "libpqxx",
+      "version": "7.10.5"
+    }
+  ]
+}

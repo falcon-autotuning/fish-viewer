@@ -1,3 +1,7 @@
+vcpkg/ 
+vcpkg_installed/
+my-vcpkg-triplets/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

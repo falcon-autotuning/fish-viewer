@@ -95,18 +95,40 @@
 
       .sweep-parameter {
         display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 5px;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+
+        margin-bottom: 8px;
+        padding: 10px 12px;
+
         background: #f8f9fa;
-        padding: 5px 10px;
-        border-radius: 5px;
         border: 1px solid #e9ecef;
+        border-radius: 5px;
+
+        min-width: 0;
+        width: 100%;
+      }
+
+      .sweep-parameter .gate-name {
+        font-weight: 600;
+        font-size: 0.85rem;
+
+        overflow-wrap: anywhere;
+        word-break: break-word;
+
+        width: 100%;
       }
 
       .sweep-parameter .sweep-values {
         font-family: monospace;
+        font-size: 0.85rem;
         color: #007bff;
+
+        overflow-wrap: anywhere;
+        white-space: normal;
+
+        width: 100%;
       }
 
       pre {
@@ -183,6 +205,35 @@
             <div class="card">
               <div class="card-body">
                 <h2 id="measurement-title">Data Viewer</h2>
+
+                <div
+                  id="axis-controls"
+                  class="row g-2 mb-3"
+                  style="display: none"
+                >
+                  <div class="col-md-6">
+                    <label for="x-axis-select" class="form-label">
+                      X Axis
+                    </label>
+
+                    <select
+                      id="x-axis-select"
+                      class="form-select"
+                    ></select>
+                  </div>
+
+                  <div class="col-md-6">
+                    <label for="y-axis-select" class="form-label">
+                      Y Axis
+                    </label>
+
+                    <select
+                      id="y-axis-select"
+                      class="form-select"
+                    ></select>
+                  </div>
+                </div>
+
                 <div id="plot-area">
                   <p>Select a file to view its contents</p>
                 </div>
@@ -214,6 +265,31 @@
                     <div
                       class="accordion-body"
                       id="sweep-parameters-view"
+                    ></div>
+                  </div>
+                </div>
+                <div class="accordion-item">
+                  <h2 class="accordion-header" id="headingConnections">
+                    <button
+                      class="accordion-button collapsed"
+                      type="button"
+                      data-bs-toggle="collapse"
+                      data-bs-target="#collapseConnections"
+                      aria-expanded="false"
+                      aria-controls="collapseConnections"
+                    >
+                      Instrument Port Mapping
+                    </button>
+                  </h2>
+
+                  <div
+                    id="collapseConnections"
+                    class="accordion-collapse collapse"
+                    aria-labelledby="headingConnections"
+                  >
+                    <div
+                      class="accordion-body"
+                      id="instrument-port-mapping-view"
                     ></div>
                   </div>
                 </div>
@@ -281,6 +357,26 @@
       let sessionCollapseState = {};
       let selectedFileIdentifier = null;
       let displayedFiles = [];
+      let databaseDirectoryConfigured = false;
+      let currentMeasurementData = null;
+      let selectedXAxis = null;
+      let selectedYAxis = null;
+
+      function formatTimestamp(timestamp) {
+        const value = Number(timestamp);
+
+        if (!Number.isFinite(value)) {
+          return "Unknown time";
+        }
+
+        // Unix seconds versus milliseconds.
+        const milliseconds =
+          Math.abs(value) < 1e11
+            ? value * 1000
+            : value;
+
+        return new Date(milliseconds).toLocaleString();
+      }
 
       function renderFileList() {
         const fileList = document.getElementById("file-list");
@@ -365,7 +461,7 @@
             btn.innerHTML = `
           <strong>${file.measurement_title}</strong>
           <br>
-          <small class="text-muted">${new Date(file.timestamp / 1000).toLocaleString()}</small>
+          <small class="text-muted">${formatTimestamp(file.timestamp)}</small>
         `;
             btn.onclick = (e) => {
               e.preventDefault();
@@ -379,11 +475,14 @@
         });
       }
       async function loadFiles() {
+        if (!databaseDirectoryConfigured) {
+          return;
+        }
         const statusIndicator = document.getElementById("status-indicator");
         statusIndicator.style.backgroundColor = "red"; // Set status to red while loading
 
         try {
-          const resp = await fetch("http://localhost:5002/api/files");
+          const resp = await fetch("/api/files");
           const newSessions = await resp.json();
 
           if (JSON.stringify(allSessions) === JSON.stringify(newSessions)) {
@@ -501,23 +600,261 @@
             console.log("Selected database directory:", databaseDirectory);
 
             // Send the directory to the server
-            fetch("http://localhost:5002/api/set_database_directory", {
+            fetch("/api/set_database_directory", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
               },
-              body: JSON.stringify({ database_directory: databaseDirectory }),
+              body: JSON.stringify({
+                database_directory: databaseDirectory,
+              }),
             })
-              .then((response) => response.json())
+              .then((response) => {
+                if (!response.ok) {
+                  throw new Error(
+                    `Failed to configure database directory: ${response.status}`
+                  );
+                }
+
+                return response.json();
+              })
               .then((data) => {
                 console.log("Success:", data);
+
+                databaseDirectoryConfigured = true;
+
+                loadFiles();
               })
               .catch((error) => {
                 console.error("Error:", error);
               });
           }
         });
+      function renderInstrumentPortMappings(fileData) {
+        const container = document.getElementById(
+          "instrument-port-mapping-view",
+        );
+
+        container.innerHTML = "";
+
+        const domains = fileData.domains || {};
+
+        let count = 0;
+
+        for (const [dimension, domain] of
+          Object.entries(domains)) {
+
+          for (const [instrumentPort, labelData] of
+            Object.entries(domain.labels || {})) {
+
+            const connection =
+              labelData.connection || "Unmapped";
+
+            const row = document.createElement("div");
+
+            row.className = "sweep-parameter";
+
+            const gate = document.createElement("strong");
+
+            gate.textContent = connection;
+
+            const instrument =
+              document.createElement("small");
+
+            instrument.className = "text-muted";
+
+            instrument.textContent = instrumentPort;
+
+            row.appendChild(gate);
+            row.appendChild(instrument);
+
+            container.appendChild(row);
+
+            count++;
+          }
+        }
+
+        if (count === 0) {
+          container.textContent =
+            "No instrument port mappings available.";
+        }
+      }
+      function getDomainDisplayName(
+        instrumentPort,
+        domain,
+      ) {
+        const connection = domain?.connection;
+
+        if (
+          typeof connection === "string" &&
+          connection.trim().length > 0
+        ) {
+          return connection;
+        }
+
+        return instrumentPort;
+      }
+      function populateAxisSelectors(fileData) {
+        const controls =
+          document.getElementById("axis-controls");
+
+        const xSelect =
+          document.getElementById("x-axis-select");
+
+        const ySelect =
+          document.getElementById("y-axis-select");
+
+        const domains = fileData.domains || {};
+        const ranges = fileData.ranges || {};
+
+        const xOptions = [];
+
+        // Every coupled parameter within dim0 can be used
+        // as the X axis.
+        const xLabels = domains.dim0?.labels || {};
+
+        for (const label of Object.keys(xLabels)) {
+          xOptions.push(label);
+        }
+
+        const yOptions = Object.keys(ranges);
+
+        xSelect.innerHTML = "";
+        ySelect.innerHTML = "";
+
+        for (const [instrumentPort, domain] of
+          Object.entries(xLabels)) {
+
+          const option = document.createElement("option");
+
+          // Keep the original instrument identifier as the key.
+          option.value = instrumentPort;
+
+          // Show the physical device gate when available.
+          option.textContent = getDomainDisplayName(
+            instrumentPort,
+            domain,
+          );
+
+          option.title = instrumentPort;
+
+          xSelect.appendChild(option);
+        }
+
+        for (const label of yOptions) {
+          const option = document.createElement("option");
+
+          option.value = label;
+          option.textContent = label;
+
+          ySelect.appendChild(option);
+        }
+
+        if (xOptions.length === 0 || yOptions.length === 0) {
+          controls.style.display = "none";
+          return;
+        }
+
+        if (!xOptions.includes(selectedXAxis)) {
+          selectedXAxis = xOptions[0];
+        }
+
+        if (!yOptions.includes(selectedYAxis)) {
+          selectedYAxis = yOptions[0];
+        }
+
+        xSelect.value = selectedXAxis;
+        ySelect.value = selectedYAxis;
+
+        controls.style.display = "flex";
+      }
+      function render1DPlot(fileData) {
+        const plotArea =
+          document.getElementById("plot-area");
+
+        plotArea.innerHTML = "";
+
+        const dimensions = fileData.dimensions;
+        const domains = fileData.domains;
+        const ranges = fileData.ranges;
+
+        const xDomain =
+          domains.dim0.labels[selectedXAxis];
+
+        const yRange =
+          ranges[selectedYAxis];
+
+        if (!xDomain || !yRange) {
+          plotArea.textContent =
+            "Selected axis is unavailable.";
+
+          return;
+        }
+
+        const count = dimensions.dim0.int;
+
+        const xValues = Array.from(
+          { length: count },
+          (_, i) =>
+            xDomain.start +
+            (count > 1
+              ? i / (count - 1)
+              : 0) *
+              (xDomain.stop - xDomain.start),
+        );
+
+        const yValues = yRange.data
+          .split(",")
+          .map(Number);
+
+        if (xValues.length !== yValues.length) {
+          plotArea.textContent =
+            `Data length mismatch: ${xValues.length} X values, ` +
+            `${yValues.length} Y values.`;
+
+          return;
+        }
+
+        const plotDiv = document.createElement("div");
+
+        plotArea.appendChild(plotDiv);
+
+        const trace = {
+          x: xValues,
+          y: yValues,
+          type: "scatter",
+          mode: "lines",
+        };
+
+        const layout = {
+          xaxis: {
+            title:
+              `${getDomainDisplayName(selectedXAxis, xDomain)} ` +
+              `(${xDomain.unit || ""})`,
+          },
+          yaxis: {
+            title:
+              `${selectedYAxis} (${yRange.unit || ""})`,
+          },
+          margin: {
+            l: 60,
+            r: 20,
+            t: 20,
+            b: 60,
+          },
+        };
+
+        Plotly.newPlot(
+          plotDiv,
+          [trace],
+          layout,
+          { responsive: true },
+        );
+      }
       async function loadFileData(fileData, voltageStates) {
+        currentMeasurementData = fileData;
+        populateAxisSelectors(fileData);
+        renderInstrumentPortMappings(fileData);
         document.getElementById("details-container").style.display = "block";
 
         document.getElementById("measurement-title").textContent =
@@ -566,30 +903,90 @@
         const sweepParamsView = document.getElementById(
           "sweep-parameters-view",
         );
-        sweepParamsView.innerHTML = "";
-        if (domains) {
-          Object.keys(domains).forEach((dimKey) => {
-            const domain = domains[dimKey];
-            const labelName = Object.keys(domain.labels)[0];
-            const labelData = domain.labels[labelName];
 
-            const sweepDiv = document.createElement("div");
-            start = labelData.start.toFixed(4);
-            stop = labelData.stop.toFixed(4);
-            if (voltageStates && Object.keys(voltageStates).length > 0) {
-              if (start == voltageStates[labelName].voltage.toFixed(4)) {
-                temp = start;
-                start = stop;
-                stop = temp;
-              }
+        sweepParamsView.innerHTML = "";
+
+        if (domains && typeof domains === "object") {
+          Object.entries(domains).forEach(([dimKey, domain]) => {
+            if (!domain?.labels) {
+              return;
             }
-            sweepDiv.className = "sweep-parameter";
-            sweepDiv.innerHTML = `
-            <span class="gate-name">${labelName}</span>
-            <span class="sweep-values">${start} ${labelData.unit || "V"} &rarr; ${stop} ${labelData.unit || "V"}</span>
-          `;
-            sweepParamsView.appendChild(sweepDiv);
+
+            // A single sweep dimension can contain multiple
+            // coupled parameters.
+            Object.entries(domain.labels).forEach(
+              ([labelName, labelData]) => {
+                if (!labelData) {
+                  return;
+                }
+
+                const startValue = Number(labelData.start);
+                const stopValue = Number(labelData.stop);
+
+                if (
+                  !Number.isFinite(startValue) ||
+                  !Number.isFinite(stopValue)
+                ) {
+                  return;
+                }
+
+                let start = startValue.toFixed(4);
+                let stop = stopValue.toFixed(4);
+
+                const voltageState = voltageStates?.[labelName];
+
+                if (
+                  voltageState &&
+                  Number.isFinite(Number(voltageState.voltage)) &&
+                  Math.abs(
+                    startValue - Number(voltageState.voltage)
+                  ) < 1e-8
+                ) {
+                  [start, stop] = [stop, start];
+                }
+
+                const sweepDiv = document.createElement("div");
+
+                sweepDiv.className = "sweep-parameter";
+
+                const nameSpan = document.createElement("span");
+                nameSpan.className = "gate-name";
+                nameSpan.textContent =
+                  getDomainDisplayName(labelName, labelData);
+
+                nameSpan.title = labelName;
+                const instrumentSpan =
+                  document.createElement("small");
+
+                instrumentSpan.className = "text-muted";
+
+                instrumentSpan.textContent = labelName;
+
+                sweepDiv.appendChild(instrumentSpan);
+
+                const valuesSpan = document.createElement("span");
+                valuesSpan.className = "sweep-values";
+
+                const unit = labelData.unit || "V";
+
+                valuesSpan.textContent =
+                  `${start} ${unit} → ${stop} ${unit}`;
+
+                sweepDiv.appendChild(nameSpan);
+                sweepDiv.appendChild(valuesSpan);
+
+                sweepParamsView.appendChild(sweepDiv);
+              },
+            );
           });
+        }
+
+        if (sweepParamsView.children.length === 0) {
+          const message = document.createElement("p");
+          message.className = "text-muted";
+          message.textContent = "No sweep parameters available.";
+
+          sweepParamsView.appendChild(message);
         }
 
         if (!dimensions || !domains || !ranges) {
@@ -601,38 +998,7 @@
         const is1D = !domains.dim1;
 
         if (is1D) {
-          // Handle 1D data
-          const xDomainLabel = Object.keys(domains.dim0.labels)[0];
-          const xDomain = domains.dim0.labels[xDomainLabel];
-          const xValues = Array.from(
-            { length: dimensions.dim0.int },
-            (_, i) =>
-              xDomain.start +
-              (i / (dimensions.dim0.int - 1)) * (xDomain.stop - xDomain.start),
-          );
-
-          const yRangeLabel = Object.keys(ranges)[0];
-          const yRange = ranges[yRangeLabel];
-          const yValues = yRange.data.split(",").map(parseFloat);
-
-          // Plot 1D line chart
-          const lineChartDiv = document.createElement("div");
-          plotArea.appendChild(lineChartDiv);
-
-          const trace = {
-            x: xValues,
-            y: yValues,
-            type: "scatter",
-            mode: "lines",
-          };
-
-          const layout = {
-            xaxis: { title: `${xDomainLabel} (${xDomain.unit})` },
-            yaxis: { title: `${yRangeLabel} (${yRange.unit})` },
-            margin: { l: 40, r: 20, t: 20, b: 40 },
-          };
-
-          Plotly.newPlot(lineChartDiv, [trace], layout, { responsive: true });
+          render1DPlot(fileData);
         } else {
           // Handle 2D data
           const xDomainLabel = Object.keys(domains.dim0.labels)[0];
@@ -747,10 +1113,31 @@
         }
       });
       document.addEventListener("DOMContentLoaded", () => {
-        loadFiles();
-        // Refresh the file list every second (1000 milliseconds)
-        setInterval(loadFiles, 1000);
+        setInterval(() => {
+          if (databaseDirectoryConfigured) {
+            loadFiles();
+          }
+        }, 1000);
       });
+      document
+        .getElementById("x-axis-select")
+        .addEventListener("change", (event) => {
+          selectedXAxis = event.target.value;
+
+          if (currentMeasurementData) {
+            render1DPlot(currentMeasurementData);
+          }
+        });
+
+      document
+        .getElementById("y-axis-select")
+        .addEventListener("change", (event) => {
+          selectedYAxis = event.target.value;
+
+          if (currentMeasurementData) {
+            render1DPlot(currentMeasurementData);
+          }
+        });
     </script>
   </body>
 </html>

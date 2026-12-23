@@ -1,0 +1,7 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+# Include the exported targets
+include("${CMAKE_CURRENT_LIST_DIR}/falcon-backend-targets.cmake")
+
+check_required_components(fish-backend)
