@@ -246,6 +246,7 @@ json Server::buildSessionResponse(
   struct SessionGroup {
     std::string id;
     std::vector<FilePtr> files;
+    double newest_timestamp;
     fs::file_time_type newest_modified;
   };
 
@@ -255,21 +256,35 @@ json Server::buildSessionResponse(
 
     std::sort(session_files.begin(), session_files.end(),
               [](const FilePtr &a, const FilePtr &b) {
+                if (a->timestamp != b->timestamp) {
+                  return a->timestamp > b->timestamp;
+                }
+
+                // Break timestamp collisions using file modification time.
                 if (a->last_modified != b->last_modified) {
                   return a->last_modified > b->last_modified;
                 }
 
-                // Deterministic ordering when modification times match.
+                // Deterministic ordering when both timestamps and mtimes match.
                 return a->path.string() < b->path.string();
               });
 
-    const auto newest = session_files.front()->last_modified;
+    const double newest_timestamp =
+        session_files.empty() ? 0.0 : session_files.front()->timestamp;
+    const auto newest_modified = session_files.empty()
+                                     ? fs::file_time_type::min()
+                                     : session_files.front()->last_modified;
 
-    groups.push_back({session_id, std::move(session_files), newest});
+    groups.push_back({session_id, std::move(session_files), newest_timestamp,
+                      newest_modified});
   }
 
   std::sort(groups.begin(), groups.end(),
             [](const SessionGroup &a, const SessionGroup &b) {
+              if (a.newest_timestamp != b.newest_timestamp) {
+                return a.newest_timestamp > b.newest_timestamp;
+              }
+
               if (a.newest_modified != b.newest_modified) {
                 return a.newest_modified > b.newest_modified;
               }

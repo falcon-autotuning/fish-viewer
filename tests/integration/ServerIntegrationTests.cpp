@@ -354,6 +354,147 @@ TEST_F(ServerIntegrationTests, SortsFilesNewestFirst) {
   EXPECT_EQ(files[2]["measurement_title"], "Oldest");
 }
 
+TEST_F(ServerIntegrationTests, SortsFilesWithEqualTimestampsNewestModifiedFirst) {
+  const auto base_time = std::filesystem::file_time_type::clock::now() -
+                         std::chrono::seconds(10);
+
+  struct FileCase {
+    std::string filename;
+    std::string title;
+    std::chrono::seconds offset;
+    int unique_id;
+  };
+
+  const std::vector<FileCase> cases = {
+      {"a_oldest_mtime.hdf5", "Oldest Mtime", std::chrono::seconds(1), 1},
+      {"b_newest_mtime.hdf5", "Newest Mtime", std::chrono::seconds(3), 2},
+      {"c_middle_mtime.hdf5", "Middle Mtime", std::chrono::seconds(2), 3}};
+
+  for (const auto &file_case : cases) {
+    MeasurementSpec spec;
+    spec.filename = file_case.filename;
+    spec.title = file_case.title;
+    spec.timestamp = 500;
+    spec.unique_id = file_case.unique_id;
+
+    writeMeasurement(database_directory_, spec);
+    std::filesystem::last_write_time(database_directory_ / file_case.filename,
+                                     base_time + file_case.offset);
+  }
+
+  ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
+
+  const auto response = get("/api/files");
+
+  ASSERT_EQ(response.status, 200);
+
+  const auto sessions = response.jsonBody();
+
+  ASSERT_EQ(sessions.size(), 1);
+
+  const auto &files = sessions[0]["files"];
+
+  ASSERT_EQ(files.size(), 3);
+
+  EXPECT_EQ(files[0]["measurement_title"], "Newest Mtime");
+  EXPECT_EQ(files[1]["measurement_title"], "Middle Mtime");
+  EXPECT_EQ(files[2]["measurement_title"], "Oldest Mtime");
+}
+
+TEST_F(ServerIntegrationTests,
+       SortsFilesWithEqualTimestampsAndModifiedTimesByPath) {
+  const auto fixed_time = std::filesystem::file_time_type::clock::now() -
+                          std::chrono::seconds(10);
+
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"c.hdf5", "Third Path"},
+      {"a.hdf5", "First Path"},
+      {"b.hdf5", "Second Path"}};
+
+  int id = 1;
+  for (const auto &[filename, title] : cases) {
+    MeasurementSpec spec;
+    spec.filename = filename;
+    spec.title = title;
+    spec.timestamp = 500;
+    spec.unique_id = id++;
+
+    writeMeasurement(database_directory_, spec);
+    std::filesystem::last_write_time(database_directory_ / filename,
+                                     fixed_time);
+  }
+
+  ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
+
+  const auto response = get("/api/files");
+
+  ASSERT_EQ(response.status, 200);
+
+  const auto sessions = response.jsonBody();
+
+  ASSERT_EQ(sessions.size(), 1);
+
+  const auto &files = sessions[0]["files"];
+
+  ASSERT_EQ(files.size(), 3);
+
+  EXPECT_EQ(files[0]["measurement_title"], "First Path");
+  EXPECT_EQ(files[1]["measurement_title"], "Second Path");
+  EXPECT_EQ(files[2]["measurement_title"], "Third Path");
+}
+
+TEST_F(ServerIntegrationTests, SortsSessionsByNewestTimestampWithTieBreakers) {
+  const auto base_time = std::filesystem::file_time_type::clock::now() -
+                         std::chrono::seconds(10);
+
+  MeasurementSpec highest_timestamp;
+  highest_timestamp.filename = "session_b/file.hdf5";
+  highest_timestamp.session_id = "session-b";
+  highest_timestamp.timestamp = 300;
+  highest_timestamp.unique_id = 1;
+
+  MeasurementSpec tie_older_mtime;
+  tie_older_mtime.filename = "session_a/file.hdf5";
+  tie_older_mtime.session_id = "session-a";
+  tie_older_mtime.timestamp = 200;
+  tie_older_mtime.unique_id = 2;
+
+  MeasurementSpec tie_newer_mtime;
+  tie_newer_mtime.filename = "session_c/file.hdf5";
+  tie_newer_mtime.session_id = "session-c";
+  tie_newer_mtime.timestamp = 200;
+  tie_newer_mtime.unique_id = 3;
+
+  writeMeasurement(database_directory_, highest_timestamp);
+  std::filesystem::last_write_time(
+      database_directory_ / highest_timestamp.filename,
+      base_time + std::chrono::seconds(1));
+
+  writeMeasurement(database_directory_, tie_older_mtime);
+  std::filesystem::last_write_time(
+      database_directory_ / tie_older_mtime.filename,
+      base_time + std::chrono::seconds(2));
+
+  writeMeasurement(database_directory_, tie_newer_mtime);
+  std::filesystem::last_write_time(
+      database_directory_ / tie_newer_mtime.filename,
+      base_time + std::chrono::seconds(3));
+
+  ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
+
+  const auto response = get("/api/files");
+
+  ASSERT_EQ(response.status, 200);
+
+  const auto sessions = response.jsonBody();
+
+  ASSERT_EQ(sessions.size(), 3);
+
+  EXPECT_EQ(sessions[0]["session_id"], "session-b");
+  EXPECT_EQ(sessions[1]["session_id"], "session-c");
+  EXPECT_EQ(sessions[2]["session_id"], "session-a");
+}
+
 TEST_F(ServerIntegrationTests, RemovesDeletedFilesFromCache) {
   MeasurementSpec first;
   first.filename = "first.hdf5";
