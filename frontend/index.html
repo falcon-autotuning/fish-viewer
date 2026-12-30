@@ -395,11 +395,12 @@
         allSessions.forEach((session, index) => {
           let filesInSession = session.files;
 
-          const sortedFiles = [...filesInSession].sort((a, b) =>
+          const sortedFiles =
             currentSort === "timestamp"
-              ? b.timestamp - a.timestamp
-              : a.measurement_title.localeCompare(b.measurement_title),
-          );
+              ? [...filesInSession]
+              : [...filesInSession].sort((a, b) =>
+                  a.measurement_title.localeCompare(b.measurement_title),
+                );
 
           const filteredFiles = sortedFiles.filter((file) =>
             file.measurement_title.toLowerCase().includes(searchTerm),

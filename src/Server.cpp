@@ -246,25 +246,35 @@ json Server::buildSessionResponse(
   struct SessionGroup {
     std::string id;
     std::vector<FilePtr> files;
-    double newest_timestamp;
+    fs::file_time_type newest_modified;
   };
 
   std::vector<SessionGroup> groups;
 
   for (auto &[session_id, session_files] : sessions) {
+
     std::sort(session_files.begin(), session_files.end(),
               [](const FilePtr &a, const FilePtr &b) {
-                return a->timestamp > b->timestamp;
+                if (a->last_modified != b->last_modified) {
+                  return a->last_modified > b->last_modified;
+                }
+
+                // Deterministic ordering when modification times match.
+                return a->path.string() < b->path.string();
               });
 
-    const double newest =
-        session_files.empty() ? 0.0 : session_files.front()->timestamp;
+    const auto newest = session_files.front()->last_modified;
+
     groups.push_back({session_id, std::move(session_files), newest});
   }
 
   std::sort(groups.begin(), groups.end(),
             [](const SessionGroup &a, const SessionGroup &b) {
-              return a.newest_timestamp > b.newest_timestamp;
+              if (a.newest_modified != b.newest_modified) {
+                return a.newest_modified > b.newest_modified;
+              }
+
+              return a.id < b.id;
             });
 
   json output = json::array();
