@@ -1,6 +1,6 @@
 {
   "name": "fish-viewer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A viewer for HDF5 files taken by the Falcon instrument server",
   "main": "electron/main.js",
   "repository": "git@github.com:falcon-autotuning/fish-viewer.git",
