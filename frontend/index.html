@@ -695,6 +695,122 @@
 
         return instrumentPort;
       }
+      function parseNumericData(data) {
+        if (Array.isArray(data)) {
+          return data.map(Number);
+        }
+
+        if (typeof data === "string") {
+          return data.split(",").map((value) => Number(value.trim()));
+        }
+
+        return [];
+      }
+
+      function getOrderedDomainLabels(domain) {
+        const labels = domain?.labels || {};
+        const order = domain?.label_order;
+
+        if (Array.isArray(order)) {
+          return order.filter((label) =>
+            Object.prototype.hasOwnProperty.call(labels, label)
+          );
+        }
+
+        return Object.keys(labels);
+      }
+      function getControlValues(fileData, dimension, instrumentPort) {
+        const domain = fileData.domains?.[dimension];
+        const unitDomain = fileData.unit_domains?.[dimension];
+
+        if (!domain || !unitDomain) {
+          console.warn("Missing domain:", dimension);
+          return null;
+        }
+
+        const labelData = domain.labels?.[instrumentPort];
+
+        if (!labelData) {
+          console.warn(
+            "Unknown instrument port:",
+            instrumentPort
+          );
+          return null;
+        }
+
+        const shape = unitDomain.shape;
+
+        const normalizedValues = parseNumericData(
+          unitDomain.data
+        );
+
+        if (
+          !Array.isArray(shape) ||
+          shape.length !== 1 ||
+          !Number.isSafeInteger(shape[0]) ||
+          shape[0] <= 0
+        ) {
+          console.warn(
+            "Unsupported normalized control array shape:",
+            shape
+          );
+
+          return null;
+        }
+
+        if (normalizedValues.length !== shape[0]) {
+          console.warn(
+            "Control array length mismatch:",
+            {
+              expected: shape[0],
+              actual: normalizedValues.length
+            }
+          );
+
+          return null;
+        }
+
+        const lower = Number(labelData.start);
+        const upper = Number(labelData.stop);
+
+        if (
+          !Number.isFinite(lower) ||
+          !Number.isFinite(upper)
+        ) {
+          console.warn(
+            "Invalid domain bounds:",
+            labelData
+          );
+
+          return null;
+        }
+
+        // Do not infer direction for legacy measurements.
+        const increasing = labelData.increasing;
+
+        if (typeof increasing !== "boolean") {
+          console.warn(
+            "Sweep direction unavailable:",
+            {
+              dimension,
+              instrumentPort,
+              increasing
+            }
+          );
+
+          return null;
+        }
+
+        // Reconstruct physical voltages from the normalized
+        // sweep coordinate and the direction of this gate.
+        return normalizedValues.map((t) => {
+          if (increasing) {
+            return lower + t * (upper - lower);
+          }
+
+          return upper - t * (upper - lower);
+        });
+      }
       function populateAxisSelectors(fileData) {
         const controls =
           document.getElementById("axis-controls");
@@ -708,23 +824,21 @@
         const domains = fileData.domains || {};
         const ranges = fileData.ranges || {};
 
-        const xOptions = [];
-
         // Every coupled parameter within dim0 can be used
         // as the X axis.
         const xLabels = domains.dim0?.labels || {};
 
-        for (const label of Object.keys(xLabels)) {
-          xOptions.push(label);
-        }
+        const xOptions = getOrderedDomainLabels(
+          domains.dim0
+        );
 
         const yOptions = Object.keys(ranges);
 
         xSelect.innerHTML = "";
         ySelect.innerHTML = "";
 
-        for (const [instrumentPort, domain] of
-          Object.entries(xLabels)) {
+        for (const instrumentPort of xOptions) {
+          const domain = xLabels[instrumentPort];
 
           const option = document.createElement("option");
 
@@ -770,43 +884,34 @@
         controls.style.display = "flex";
       }
       function render1DPlot(fileData) {
-        const plotArea =
-          document.getElementById("plot-area");
+        const plotArea = document.getElementById("plot-area");
 
         plotArea.innerHTML = "";
 
-        const dimensions = fileData.dimensions;
-        const domains = fileData.domains;
-        const ranges = fileData.ranges;
+        const domains = fileData.domains || {};
+        const ranges = fileData.ranges || {};
 
-        const xDomain =
-          domains.dim0.labels[selectedXAxis];
-
-        const yRange =
-          ranges[selectedYAxis];
+        const xDomain = domains.dim0?.labels?.[selectedXAxis];
+        const yRange = ranges[selectedYAxis];
 
         if (!xDomain || !yRange) {
-          plotArea.textContent =
-            "Selected axis is unavailable.";
-
+          plotArea.textContent = "Selected axis is unavailable.";
           return;
         }
 
-        const count = dimensions.dim0.int;
-
-        const xValues = Array.from(
-          { length: count },
-          (_, i) =>
-            xDomain.start +
-            (count > 1
-              ? i / (count - 1)
-              : 0) *
-              (xDomain.stop - xDomain.start),
+        const xValues = getControlValues(
+          fileData,
+          "dim0",
+          selectedXAxis
         );
 
-        const yValues = yRange.data
-          .split(",")
-          .map(Number);
+        if (!xValues) {
+          plotArea.textContent =
+            "Control coordinates are unavailable or have an unsupported shape.";
+          return;
+        }
+
+        const yValues = parseNumericData(yRange.data);
 
         if (xValues.length !== yValues.length) {
           plotArea.textContent =
@@ -817,7 +922,6 @@
         }
 
         const plotDiv = document.createElement("div");
-
         plotArea.appendChild(plotDiv);
 
         const trace = {
@@ -825,31 +929,36 @@
           y: yValues,
           type: "scatter",
           mode: "lines",
+          name: selectedYAxis
         };
+
+        const xName = getDomainDisplayName(
+          selectedXAxis,
+          xDomain
+        );
 
         const layout = {
           xaxis: {
-            title:
-              `${getDomainDisplayName(selectedXAxis, xDomain)} ` +
-              `(${xDomain.unit || ""})`,
+            title: `${xName} (${xDomain.unit || ""})`
           },
+
           yaxis: {
-            title:
-              `${selectedYAxis} (${yRange.unit || ""})`,
+            title: `${selectedYAxis} (${yRange.unit || ""})`
           },
+
           margin: {
             l: 60,
             r: 20,
             t: 20,
-            b: 60,
-          },
+            b: 60
+          }
         };
 
         Plotly.newPlot(
           plotDiv,
           [trace],
           layout,
-          { responsive: true },
+          { responsive: true }
         );
       }
       async function loadFileData(fileData, voltageStates) {
@@ -902,84 +1011,73 @@
 
         // Sweep Parameters
         const sweepParamsView = document.getElementById(
-          "sweep-parameters-view",
+          "sweep-parameters-view"
         );
 
         sweepParamsView.innerHTML = "";
 
         if (domains && typeof domains === "object") {
-          Object.entries(domains).forEach(([dimKey, domain]) => {
+          for (const [dimKey, domain] of Object.entries(domains)) {
             if (!domain?.labels) {
-              return;
+              continue;
             }
 
-            // A single sweep dimension can contain multiple
-            // coupled parameters.
-            Object.entries(domain.labels).forEach(
-              ([labelName, labelData]) => {
-                if (!labelData) {
-                  return;
-                }
+            const labels = getOrderedDomainLabels(domain);
 
-                const startValue = Number(labelData.start);
-                const stopValue = Number(labelData.stop);
+            for (const labelName of labels) {
+              const labelData = domain.labels[labelName];
 
-                if (
-                  !Number.isFinite(startValue) ||
-                  !Number.isFinite(stopValue)
-                ) {
-                  return;
-                }
+              if (!labelData) {
+                continue;
+              }
 
-                let start = startValue.toFixed(4);
-                let stop = stopValue.toFixed(4);
+              const controlValues = getControlValues(
+                fileData,
+                dimKey,
+                labelName
+              );
 
-                const voltageState = voltageStates?.[labelName];
+              const sweepDiv = document.createElement("div");
+              sweepDiv.className = "sweep-parameter";
 
-                if (
-                  voltageState &&
-                  Number.isFinite(Number(voltageState.voltage)) &&
-                  Math.abs(
-                    startValue - Number(voltageState.voltage)
-                  ) < 1e-8
-                ) {
-                  [start, stop] = [stop, start];
-                }
+              const nameSpan = document.createElement("span");
+              nameSpan.className = "gate-name";
 
-                const sweepDiv = document.createElement("div");
+              nameSpan.textContent = getDomainDisplayName(
+                labelName,
+                labelData
+              );
 
-                sweepDiv.className = "sweep-parameter";
+              nameSpan.title = labelName;
 
-                const nameSpan = document.createElement("span");
-                nameSpan.className = "gate-name";
-                nameSpan.textContent =
-                  getDomainDisplayName(labelName, labelData);
+              const instrumentSpan = document.createElement("small");
+              instrumentSpan.className = "text-muted";
+              instrumentSpan.textContent = labelName;
 
-                nameSpan.title = labelName;
-                const instrumentSpan =
-                  document.createElement("small");
+              const valuesSpan = document.createElement("span");
+              valuesSpan.className = "sweep-values";
 
-                instrumentSpan.className = "text-muted";
+              const unit = labelData.unit || "V";
 
-                instrumentSpan.textContent = labelName;
-
-                sweepDiv.appendChild(instrumentSpan);
-
-                const valuesSpan = document.createElement("span");
-                valuesSpan.className = "sweep-values";
-
-                const unit = labelData.unit || "V";
+              if (controlValues && controlValues.length > 0) {
+                const start = controlValues[0];
+                const stop = controlValues[controlValues.length - 1];
 
                 valuesSpan.textContent =
-                  `${start} ${unit} → ${stop} ${unit}`;
+                  `${start.toFixed(6)} ${unit} → ` +
+                  `${stop.toFixed(6)} ${unit}`;
+              } else {
+                valuesSpan.textContent =
+                  "Sweep coordinates unavailable";
+              }
 
-                sweepDiv.appendChild(nameSpan);
-                sweepDiv.appendChild(valuesSpan);
+              sweepDiv.appendChild(nameSpan);
+              sweepDiv.appendChild(instrumentSpan);
+              sweepDiv.appendChild(valuesSpan);
 
-                sweepParamsView.appendChild(sweepDiv);
-              },
-            );
-          });
+              sweepParamsView.appendChild(sweepDiv);
+            }
+          }
         }
 
         if (sweepParamsView.children.length === 0) {
@@ -1001,7 +1099,8 @@
         if (is1D) {
           render1DPlot(fileData);
         } else {
-          // Handle 2D data
+          // Handle 2D data 
+          // FIXME: 2D data likely has incorrect sweep bounds in the right hand column
           const xDomainLabel = Object.keys(domains.dim0.labels)[0];
           const xDomain = domains.dim0.labels[xDomainLabel];
           const yDomainLabel = Object.keys(domains.dim1.labels)[0];

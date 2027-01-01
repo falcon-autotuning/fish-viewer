@@ -45,6 +45,8 @@ struct SweepParameterSpec {
 
   falcon_core::physics::units::SymbolUnitSP unit =
       falcon_core::physics::units::SymbolUnit::Volt();
+
+  bool increasing = true;
 };
 
 struct MeasuredRangeSpec {
@@ -117,9 +119,8 @@ inline fs::path writeMeasurement(const fs::path &database_directory,
   // ----------------------------------------------------------
 
   std::vector<ControlArraySP> control_arrays;
-
   std::vector<CoupledLabelledDomainSP> coupled_domains;
-
+  std::vector<fc::generic::MapSP<std::string, bool>> increasing_maps;
   for (std::size_t axis = 0; axis < spec.dimensions.size(); ++axis) {
 
     std::vector<SweepParameterSpec> parameters;
@@ -138,15 +139,15 @@ inline fs::path writeMeasurement(const fs::path &database_directory,
     }
 
     std::vector<LabelledDomainSP> labelled_domains;
+    auto increasing_map =
+        std::make_shared<fc::generic::Map<std::string, bool>>();
 
     for (const auto &parameter : parameters) {
-
-      ConnectionSP connection = nullptr;
-
-      if (!parameter.connection_name.empty()) {
-        connection = Connection::PlungerGate(parameter.connection_name);
+      if (parameter.connection_name.empty()) {
+        throw std::invalid_argument("Sweep parameter '" + parameter.name +
+                                    "' has no physical connection");
       }
-
+      auto connection = Connection::PlungerGate(parameter.connection_name);
       std::shared_ptr<InstrumentPort> port;
 
       try {
@@ -171,10 +172,15 @@ inline fs::path writeMeasurement(const fs::path &database_directory,
         throw std::runtime_error("Failed to construct LabelledDomain for '" +
                                  parameter.name + "': " + e.what());
       }
+      const std::string increasing_key = parameter.connection_name.empty()
+                                             ? parameter.name
+                                             : parameter.connection_name;
+      increasing_map->insert_or_assign(increasing_key, parameter.increasing);
     }
 
     coupled_domains.push_back(
         std::make_shared<CoupledLabelledDomain>(labelled_domains));
+    increasing_maps.push_back(increasing_map);
 
     // Unit-domain data is represented per sweep dimension.
     // The coupled labels above describe the individual
@@ -182,25 +188,23 @@ inline fs::path writeMeasurement(const fs::path &database_directory,
     xt::xarray<double> control_values =
         xt::zeros<double>({static_cast<std::size_t>(spec.dimensions[axis])});
 
-    const auto &primary = parameters.front();
-
     for (int i = 0; i < spec.dimensions[axis]; ++i) {
       const double fraction =
           spec.dimensions[axis] > 1
-              ? static_cast<double>(i) / (spec.dimensions[axis] - 1)
+              ? static_cast<double>(i) /
+                    static_cast<double>(spec.dimensions[axis] - 1)
               : 0.0;
 
-      control_values(i) =
-          primary.start + fraction * (primary.stop - primary.start);
+      control_values(i) = fraction;
     }
 
     control_arrays.push_back(std::make_shared<ControlArray>(control_values));
   }
-
   auto unit_domain = std::make_shared<Axes<ControlArray>>(control_arrays);
-
   auto domain_labels =
       std::make_shared<Axes<CoupledLabelledDomain>>(coupled_domains);
+  auto increasing = std::make_shared<Axes<fc::generic::Map<std::string, bool>>>(
+      increasing_maps);
 
   // ----------------------------------------------------------
   // Measured ranges
@@ -290,9 +294,9 @@ inline fs::path writeMeasurement(const fs::path &database_directory,
   // HDF5Data
   // ----------------------------------------------------------
 
-  fc::communications::HDF5Data measurement(shape, unit_domain, domain_labels,
-                                           ranges, metadata, spec.title,
-                                           spec.unique_id, spec.timestamp);
+  fc::communications::HDF5Data measurement(
+      shape, unit_domain, domain_labels, increasing, ranges, metadata,
+      spec.title, spec.unique_id, spec.timestamp);
 
   measurement.to_file(output_path.string());
 

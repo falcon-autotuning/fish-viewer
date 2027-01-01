@@ -1,6 +1,5 @@
 #include "fish_viewer/HDF5Adapter.hpp"
 
-#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -58,16 +57,13 @@ using json = nlohmann::json;
 namespace fc = falcon_core;
 
 using HDF5Data = fc::communications::HDF5Data;
-
 using DeviceVoltageStates =
     fc::communications::voltage_states::DeviceVoltageStates;
-
 using LabelledDomain = fc::math::domains::LabelledDomain;
-
 using CoupledLabelledDomain = fc::math::domains::CoupledLabelledDomain;
-
+using IncreasingMap = fc::generic::Map<std::string, bool>;
+using IncreasingAxes = fc::math::AxesSP<IncreasingMap>;
 using LabelledMeasuredArray = fc::math::arrays::LabelledMeasuredArray;
-
 using AcquisitionContext =
     fc::autotuner_interfaces::contexts::AcquisitionContext;
 
@@ -255,7 +251,10 @@ json serializeDimensions(const fc::math::AxesSP<int> &shape) {
 // Sweep domains
 // ============================================================
 
-json serializeLabelledDomain(const LabelledDomain &domain) {
+json serializeLabelledDomain(
+    const LabelledDomain &domain,
+    const std::shared_ptr<IncreasingMap> &increasing_map) {
+
   const auto port = domain.port();
 
   if (!port) {
@@ -271,12 +270,10 @@ json serializeLabelledDomain(const LabelledDomain &domain) {
                 {"unit", unitSymbol(port->units(), "V")},
                 {"instrument_port", instrument_port},
                 {"instrument", port->instrument_name()},
-                {"connection", nullptr}};
+                {"connection", nullptr},
+                {"increasing", nullptr}};
 
-  // The pseudo name is optional.
-  //
-  // If present, it identifies the physical device
-  // connection associated with this instrument port.
+  // Preserve the physical device connection when available.
   try {
     const auto connection = port->pseudo_name();
 
@@ -286,32 +283,49 @@ json serializeLabelledDomain(const LabelledDomain &domain) {
 
   } catch (const std::runtime_error &) {
     // No pseudo name was configured.
-    // Preserve the raw instrument identifier.
+  }
+
+  // Preserve direction when it is explicitly available.
+  const auto connection = port->pseudo_name();
+
+  if (connection && increasing_map &&
+      increasing_map->contains(connection->name())) {
+
+    entry["increasing"] = increasing_map->at(connection->name());
   }
 
   return {{instrument_port, std::move(entry)}};
 }
 
-json serializeCoupledDomain(const CoupledLabelledDomain &domain) {
+json serializeCoupledDomain(
+    const CoupledLabelledDomain &domain,
+    const std::shared_ptr<IncreasingMap> &increasing_map) {
+
   json labels = json::object();
+  json label_order = json::array();
 
   for (const auto &labelled_domain : domain.domains()) {
     if (!labelled_domain) {
       continue;
     }
 
-    const json entry = serializeLabelledDomain(*labelled_domain);
+    const json entry =
+        serializeLabelledDomain(*labelled_domain, increasing_map);
 
     for (auto it = entry.begin(); it != entry.end(); ++it) {
       labels[it.key()] = it.value();
+      label_order.push_back(it.key());
     }
   }
 
-  return {{"labels", std::move(labels)}};
+  return {{"labels", std::move(labels)},
+          {"label_order", std::move(label_order)}};
 }
 
 json serializeDomains(
-    const fc::math::AxesSP<CoupledLabelledDomain> &domain_labels) {
+    const fc::math::AxesSP<CoupledLabelledDomain> &domain_labels,
+    const IncreasingAxes &increasing) {
+
   json result = json::object();
 
   if (!domain_labels) {
@@ -325,7 +339,14 @@ json serializeDomains(
       continue;
     }
 
-    result["dim" + std::to_string(i)] = serializeCoupledDomain(*axes[i]);
+    std::shared_ptr<IncreasingMap> increasing_map = nullptr;
+
+    if (increasing && i < increasing->size()) {
+      increasing_map = increasing->at(i);
+    }
+
+    result["dim" + std::to_string(i)] =
+        serializeCoupledDomain(*axes[i], increasing_map);
   }
 
   return result;
@@ -391,6 +412,39 @@ std::string serializeArrayValues(const fc::generic::FArray<double> &array) {
   }
 
   return stream.str();
+}
+
+json serializeUnitDomains(
+    const fc::math::AxesSP<fc::math::arrays::ControlArray> &unit_domains) {
+
+  json result = json::object();
+
+  if (!unit_domains) {
+    return result;
+  }
+
+  const auto axes = unit_domains->items();
+
+  for (std::size_t i = 0; i < axes.size(); ++i) {
+    const auto &axis = axes[i];
+
+    if (!axis) {
+      continue;
+    }
+
+    const auto shape = axis->shape();
+
+    json shape_json = json::array();
+
+    for (const auto dimension : shape) {
+      shape_json.push_back(dimension);
+    }
+
+    result["dim" + std::to_string(i)] = {{"data", serializeArrayValues(*axis)},
+                                         {"shape", std::move(shape_json)}};
+  }
+
+  return result;
 }
 
 // ============================================================
@@ -469,7 +523,9 @@ HDF5Adapter::json HDF5Adapter::toJson(const HDF5Data &data) {
 
   result["dimensions"] = serializeDimensions(data.shape());
 
-  result["domains"] = serializeDomains(data.domain_labels());
+  result["domains"] = serializeDomains(data.domain_labels(), data.increasing());
+
+  result["unit_domains"] = serializeUnitDomains(data.unit_domain());
 
   result["ranges"] = serializeRanges(data.ranges());
 

@@ -354,9 +354,10 @@ TEST_F(ServerIntegrationTests, SortsFilesNewestFirst) {
   EXPECT_EQ(files[2]["measurement_title"], "Oldest");
 }
 
-TEST_F(ServerIntegrationTests, SortsFilesWithEqualTimestampsNewestModifiedFirst) {
-  const auto base_time = std::filesystem::file_time_type::clock::now() -
-                         std::chrono::seconds(10);
+TEST_F(ServerIntegrationTests,
+       SortsFilesWithEqualTimestampsNewestModifiedFirst) {
+  const auto base_time =
+      std::filesystem::file_time_type::clock::now() - std::chrono::seconds(10);
 
   struct FileCase {
     std::string filename;
@@ -403,8 +404,8 @@ TEST_F(ServerIntegrationTests, SortsFilesWithEqualTimestampsNewestModifiedFirst)
 
 TEST_F(ServerIntegrationTests,
        SortsFilesWithEqualTimestampsAndModifiedTimesByPath) {
-  const auto fixed_time = std::filesystem::file_time_type::clock::now() -
-                          std::chrono::seconds(10);
+  const auto fixed_time =
+      std::filesystem::file_time_type::clock::now() - std::chrono::seconds(10);
 
   const std::vector<std::pair<std::string, std::string>> cases = {
       {"c.hdf5", "Third Path"},
@@ -444,8 +445,8 @@ TEST_F(ServerIntegrationTests,
 }
 
 TEST_F(ServerIntegrationTests, SortsSessionsByNewestTimestampWithTieBreakers) {
-  const auto base_time = std::filesystem::file_time_type::clock::now() -
-                         std::chrono::seconds(10);
+  const auto base_time =
+      std::filesystem::file_time_type::clock::now() - std::chrono::seconds(10);
 
   MeasurementSpec highest_timestamp;
   highest_timestamp.filename = "session_b/file.hdf5";
@@ -466,19 +467,19 @@ TEST_F(ServerIntegrationTests, SortsSessionsByNewestTimestampWithTieBreakers) {
   tie_newer_mtime.unique_id = 3;
 
   writeMeasurement(database_directory_, highest_timestamp);
-  std::filesystem::last_write_time(
-      database_directory_ / highest_timestamp.filename,
-      base_time + std::chrono::seconds(1));
+  std::filesystem::last_write_time(database_directory_ /
+                                       highest_timestamp.filename,
+                                   base_time + std::chrono::seconds(1));
 
   writeMeasurement(database_directory_, tie_older_mtime);
-  std::filesystem::last_write_time(
-      database_directory_ / tie_older_mtime.filename,
-      base_time + std::chrono::seconds(2));
+  std::filesystem::last_write_time(database_directory_ /
+                                       tie_older_mtime.filename,
+                                   base_time + std::chrono::seconds(2));
 
   writeMeasurement(database_directory_, tie_newer_mtime);
-  std::filesystem::last_write_time(
-      database_directory_ / tie_newer_mtime.filename,
-      base_time + std::chrono::seconds(3));
+  std::filesystem::last_write_time(database_directory_ /
+                                       tie_newer_mtime.filename,
+                                   base_time + std::chrono::seconds(3));
 
   ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
 
@@ -881,7 +882,7 @@ TEST_F(ServerIntegrationTests, PreservesInstrumentPortConnectionMapping) {
   EXPECT_EQ(labels["QARRAY.source.1.voltage"]["instrument"], "test-instrument");
 }
 
-TEST_F(ServerIntegrationTests, PreservesUnmappedInstrumentPort) {
+TEST_F(ServerIntegrationTests, RejectsUnmappedSweepParameter) {
   MeasurementSpec spec;
 
   spec.filename = "unmapped_instrument_port.hdf5";
@@ -892,15 +893,12 @@ TEST_F(ServerIntegrationTests, PreservesUnmappedInstrumentPort) {
   spec.dimensions = {3};
   spec.values = {10.0, 20.0, 30.0};
 
-  // An empty connection name means the InstrumentPort
-  // has no pseudo_name.
   spec.sweep_parameters = {{{"QARRAY.source.1.voltage", "", 0.0, 1.0,
                              falcon_core::physics::units::SymbolUnit::Volt()}}};
 
-  const auto path = writeMeasurement(database_directory_, spec);
+  EXPECT_THROW(writeMeasurement(database_directory_, spec), std::exception);
 
-  ASSERT_TRUE(std::filesystem::exists(path));
-
+  // The failed measurement must not be discoverable.
   ASSERT_EQ(setDatabaseDirectory(database_directory_).status, 200);
 
   const auto response = get("/api/files");
@@ -910,42 +908,11 @@ TEST_F(ServerIntegrationTests, PreservesUnmappedInstrumentPort) {
   const auto sessions = response.jsonBody();
 
   ASSERT_TRUE(sessions.is_array());
-  ASSERT_EQ(sessions.size(), 1);
-  ASSERT_EQ(sessions[0]["files"].size(), 1);
 
-  const auto &file = sessions[0]["files"][0];
+  EXPECT_TRUE(sessions.empty());
 
-  EXPECT_EQ(file["measurement_title"], "Unmapped Instrument Port");
-
-  const auto &labels = file["data"]["domains"]["dim0"]["labels"];
-
-  ASSERT_TRUE(labels.is_object());
-  ASSERT_EQ(labels.size(), 1);
-
-  const std::string instrument_port = "QARRAY.source.1.voltage";
-
-  ASSERT_TRUE(labels.contains(instrument_port));
-
-  const auto &domain = labels[instrument_port];
-
-  // The original instrument identifier must survive.
-  ASSERT_TRUE(domain.contains("instrument_port"));
-
-  EXPECT_EQ(domain["instrument_port"], instrument_port);
-
-  // No physical device connection was configured.
-  ASSERT_TRUE(domain.contains("connection"));
-
-  EXPECT_TRUE(domain["connection"].is_null());
-
-  // Other domain information must remain intact.
-  EXPECT_DOUBLE_EQ(domain["start"].get<double>(), 0.0);
-
-  EXPECT_DOUBLE_EQ(domain["stop"].get<double>(), 1.0);
-
-  EXPECT_EQ(domain["unit"], "V");
-
-  EXPECT_EQ(domain["instrument"], "test-instrument");
+  // An invalid measurement must not affect server health.
+  EXPECT_EQ(get("/api/health").status, 200);
 }
 
 TEST_F(ServerIntegrationTests, ConcurrentFileRequestsReturnConsistentResults) {
