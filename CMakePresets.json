@@ -17,7 +17,9 @@
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "USE_CCACHE": "ON",
         "ENABLE_PCH": "ON",
-        "BUILD_TESTS": "ON"
+        "BUILD_TESTS": "ON",
+        "FISH_VIEWER_BUILD_ADAPTER": "ON",
+        "FISH_VIEWER_BUILD_SERVER": "ON"
       }
     },
     {
